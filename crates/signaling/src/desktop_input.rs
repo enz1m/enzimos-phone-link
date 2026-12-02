@@ -55,7 +55,6 @@ impl MouseButton {
     }
 }
 
-// One backend exists per host; its size does not matter.
 #[allow(clippy::large_enum_variant)]
 enum Backend {
     Mutter(zbus::Proxy<'static>),

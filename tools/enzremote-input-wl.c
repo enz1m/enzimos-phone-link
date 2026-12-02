@@ -164,7 +164,6 @@ static int handle_pointer(struct globals *g, const char *args) {
     if (sscanf(args, "%lf %lf %d", &x, &y, &click) < 2)
         return -1;
 
-    /* Clamp to viewport. */
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x >= viewport_width) x = viewport_width - 1;
@@ -201,7 +200,6 @@ static int handle_touch(struct globals *g, const char *args) {
     if (slot >= MAX_TOUCH_SLOTS)
         return -1;
 
-    /* Clamp to viewport. */
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x >= viewport_width) x = viewport_width - 1;
@@ -210,7 +208,6 @@ static int handle_touch(struct globals *g, const char *args) {
     uint32_t t = now_ms();
 
     if (strcmp(phase, "down") == 0) {
-        /* Touch down: move pointer and press button. */
         touch_active[slot] = 1;
         zwlr_virtual_pointer_v1_motion_absolute(g->pointer, t,
             (uint32_t)x, (uint32_t)y, viewport_width, viewport_height);
@@ -219,12 +216,10 @@ static int handle_touch(struct globals *g, const char *args) {
             BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
         zwlr_virtual_pointer_v1_frame(g->pointer);
     } else if (strcmp(phase, "move") == 0) {
-        /* Touch move: move pointer (drag). */
         zwlr_virtual_pointer_v1_motion_absolute(g->pointer, t,
             (uint32_t)x, (uint32_t)y, viewport_width, viewport_height);
         zwlr_virtual_pointer_v1_frame(g->pointer);
     } else if (strcmp(phase, "up") == 0) {
-        /* Touch up: release button. */
         touch_active[slot] = 0;
         zwlr_virtual_pointer_v1_motion_absolute(g->pointer, t,
             (uint32_t)x, (uint32_t)y, viewport_width, viewport_height);
@@ -233,7 +228,6 @@ static int handle_touch(struct globals *g, const char *args) {
             BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
         zwlr_virtual_pointer_v1_frame(g->pointer);
     } else if (strcmp(phase, "cancel") == 0) {
-        /* Cancel: release if active. */
         if (touch_active[slot]) {
             touch_active[slot] = 0;
             zwlr_virtual_pointer_v1_button(g->pointer, now_ms(),
@@ -354,7 +348,7 @@ static uint32_t ascii_to_keycode(char c, int *shift) {
         case '*': *shift=1; return 9;
         case '(': *shift=1; return 10;
         case ')': *shift=1; return 11;
-        default: return 0; /* unknown */
+        default: return 0;
     }
 }
 
@@ -477,13 +471,11 @@ static int handle_pointer_relative(struct globals *g, const char *args) {
 }
 
 static int process_command(struct globals *g, char *line) {
-    /* Strip trailing newline. */
     size_t len = strlen(line);
     if (len > 0 && line[len - 1] == '\n') line[--len] = '\0';
     if (len > 0 && line[len - 1] == '\r') line[--len] = '\0';
     if (len == 0) return 0;
 
-    /* Parse command word. */
     char *space = strchr(line, ' ');
     const char *cmd = line;
     const char *args = "";
@@ -510,7 +502,7 @@ static int process_command(struct globals *g, char *line) {
     else if (strcmp(cmd, "text") == 0)
         rc = handle_text(g, args);
     else if (strcmp(cmd, "cursor_visibility") == 0)
-        rc = 0; /* No-op for now. */
+        rc = 0;
     else {
         fprintf(stderr, "input-wl: unknown command: %s\n", cmd);
         rc = -1;
@@ -524,7 +516,6 @@ int main(int argc, char **argv) {
     struct wl_registry *registry;
     char line[MAX_LINE];
 
-    /* Parse optional viewport dimensions. */
     if (argc >= 3) {
         viewport_width = (uint32_t)atoi(argv[1]);
         viewport_height = (uint32_t)atoi(argv[2]);
@@ -590,7 +581,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Create a virtual keyboard if the protocol is available. */
     if (g.keyboard_manager && g.seat) {
         g.keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
             g.keyboard_manager, g.seat);
@@ -632,7 +622,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "input-wl: no virtual keyboard manager; key requests unavailable\n");
     }
 
-    /* Signal readiness to parent process. */
     printf("READY %ux%u\n", viewport_width, viewport_height);
     fflush(stdout);
 
@@ -669,7 +658,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Cleanup. */
     if (g.keyboard) zwp_virtual_keyboard_v1_destroy(g.keyboard);
     if (g.keyboard_manager) zwp_virtual_keyboard_manager_v1_destroy(g.keyboard_manager);
     destroy_key_state(&g);

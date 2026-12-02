@@ -1,4 +1,3 @@
-# Local upstream source checkouts used for research only.
 third_party/sources/
 
 # Extracted distro packages (binary, not tracked).

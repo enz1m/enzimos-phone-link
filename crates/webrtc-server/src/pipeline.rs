@@ -140,17 +140,14 @@ pub struct WebRtcPipeline {
     gamepads: Mutex<Option<crate::gamepad::Gamepads>>,
     /// Server-created data channel for sending messages back to the client.
     data_channel: Mutex<Option<gst_webrtc::WebRTCDataChannel>>,
-    /// Input fast-path: bounded channel for sending input messages to a
-    /// dedicated thread. Decouples input processing from the GStreamer
-    /// data channel callback to avoid blocking on the synchronous
-    /// InputBridge IPC. See issue #22.
+    /// A bounded queue keeps blocking input IPC off GStreamer's data-channel callback.
     input_tx: Mutex<Option<std::sync::mpsc::SyncSender<enzremote_control::ControlMessage>>>,
     /// Handle to the dedicated input processing thread.
     input_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     input_failed: AtomicBool,
 }
 
-/// Quality degradation level reported to the client (issue #26).
+/// Quality degradation level reported to the client.
 ///
 /// Indicates how much quality has been reduced to cope with network
 /// conditions. The client can react by requesting lower resolution.
@@ -181,7 +178,7 @@ impl DegradationLevel {
 /// - **Multiplicative decrease**: halve on packet loss > 2%
 /// - **Hysteresis**: require 2s of stable conditions before increasing
 /// - **Bounds**: clamp between floor (500 kbps) and ceiling (initial bitrate)
-/// - **Degradation tracking**: detects sustained floor and notifies client (#26)
+/// - **Degradation tracking**: reports a sustained floor to the client
 struct AdaptiveBitrateState {
     /// Current target bitrate in kbps.
     current_kbps: u32,
@@ -197,7 +194,7 @@ struct AdaptiveBitrateState {
     enabled: bool,
     /// Timestamp when bitrate first hit the floor. `None` if not at floor.
     at_floor_since: Option<std::time::Instant>,
-    /// Current degradation level (issue #26).
+    /// Current quality level reported to the client.
     degradation: DegradationLevel,
     base_rtt_ms: Option<f64>,
     delayed_reports: u32,
@@ -288,7 +285,6 @@ impl AdaptiveBitrateState {
             self.consecutive_good = 0;
         }
 
-        // Track degradation level (issue #26).
         self.update_degradation();
 
         if self.current_kbps != old {
@@ -391,10 +387,7 @@ impl VideoSource {
     }
 }
 
-/// Video encoder selection.
-///
-/// Supports H.264 (universal compatibility) and HEVC/H.265 (40% better
-/// compression, opt-in via `ENZREMOTE_VIDEO_CODEC=hevc`). See issue #23.
+/// H.264 and HEVC encoder choices. Select HEVC with `ENZREMOTE_VIDEO_CODEC=hevc`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum H264Encoder {
     /// VA-API H.264 hardware encoder (Intel/AMD).
@@ -403,9 +396,7 @@ pub enum H264Encoder {
     X264,
     /// OpenH264 software encoder (BSD-licensed fallback).
     OpenH264,
-    /// VA-API HEVC/H.265 hardware encoder (Intel/AMD, opt-in).
-    /// Provides ~40% better compression than H.264 at the same quality.
-    /// Requires client-side HEVC decode support.
+    /// VA-API HEVC encoder. Requires HEVC decode support on the client.
     HevcVaApi,
 }
 
@@ -537,10 +528,8 @@ fn virtual_interface(name: &str) -> bool {
     ["lo", "docker", "br-", "veth", "virbr", "vmnet", "cni", "flannel", "podman"].iter().any(|p| name.starts_with(p))
 }
 
-/// Gather ICE candidates only on real interfaces. A host with many
-/// container bridges otherwise offers dozens of useless candidates (86 UDP
-/// sockets on the test host) that the phone must try.
-/// `ENZREMOTE_ICE_ALL_INTERFACES=1` restores the default.
+/// Excludes virtual bridges that offer unreachable ICE candidates.
+/// Set `ENZREMOTE_ICE_ALL_INTERFACES=1` to consider every interface.
 fn restrict_ice_interfaces(webrtcbin: &gst::Element) {
     let ice = webrtcbin.property::<gst_webrtc::WebRTCICE>("ice-agent");
     ice.set_property("min-rtp-port", enzremote_webrtc_ipc::layout::MEDIA_PORT_FIRST);
@@ -570,8 +559,7 @@ fn restrict_ice_interfaces(webrtcbin: &gst::Element) {
         return;
     }
     let added = chosen.iter().filter(|a| ice.emit_by_name::<bool>("add-local-ip-address", &[a])).count();
-    // UPnP port mapping is pointless on a LAN and its discovery (SSDP on
-    // every interface, ~200 ms timeout) delays candidate gathering.
+    // LAN peers do not need UPnP discovery, which delays candidate gathering.
     let upnp_off = ice.find_property("agent").is_some_and(|_| {
         let agent = ice.property::<gst::glib::Object>("agent");
         agent.find_property("upnp").is_some() && {
@@ -665,19 +653,7 @@ impl WebRtcPipeline {
         let mut capture_width: Option<u32> = None;
         let mut capture_height: Option<u32> = None;
 
-        // Determine if we can use the DMA-BUF zero-copy pipeline.
-        //
-        // Requirements:
-        // 1. PipeWire source (DMA-BUF frames from portal/compositor)
-        // 2. VA-API encoder (vah264enc or vah265enc)
-        // 3. vapostproc element available (GPU-side color conversion)
-        //
-        // When all three conditions are met, the pipeline is:
-        //   pipewiresrc → vapostproc (GPU) → vah264enc (GPU)
-        //
-        // No CPU copies: DMA-BUF import → VA-API color conversion → VA-API encoding.
-        // This eliminates videoconvert entirely, which would break the
-        // GPU memory chain by downloading frames to CPU.
+        // PipeWire DMA-BUF, VA postprocessing and VA encoding keep frames on the GPU.
         let use_dmabuf = matches!(&source, VideoSource::PipeWire { .. })
             && matches!(encoder, H264Encoder::VaApi | H264Encoder::HevcVaApi)
             && H264Encoder::try_create_element("vapostproc");
@@ -717,13 +693,8 @@ impl WebRtcPipeline {
                     src.push_str(&format!(" fd={fd}"));
                 }
                 if use_dmabuf {
-                    // Keep a static app decodable without requiring compositor
-                    // damage. HEVC: repeat the last frame every 100 ms (changes
-                    // still arrive at once, damage-driven; a full-rate repeat
-                    // cost the phone 50-60 decodes/s for an idle app). H.264:
-                    // Qualcomm's decoder shows a frame only when the next one
-                    // arrives (decode time = frame interval), so keep the full
-                    // rate there or a change would appear up to 100 ms late.
+                    // Repeat idle HEVC frames sparsely. Some H.264 decoders wait for
+                    // the following frame, so repeat those at the stream rate.
                     let fps = std::env::var("ENZREMOTE_VIDEO_FPS")
                         .ok()
                         .and_then(|s| s.parse::<u32>().ok())
@@ -1065,11 +1036,7 @@ impl WebRtcPipeline {
         state.log_memory_path();
         state.connect_signals();
 
-        // Encoder warm-up (issue #25): pre-set the pipeline to READY to
-        // initialize the VA-API encoder context (opens DRM device, creates
-        // VA surfaces, negotiates caps). This moves the ~200ms first-frame
-        // latency from start() to new(), reducing perceived startup delay
-        // when the signaling handshake is still in progress.
+        // Initialize the encoder during signaling so startup can overlap the handshake.
         let warm_start = std::time::Instant::now();
         state
             .pipeline
@@ -1084,13 +1051,6 @@ impl WebRtcPipeline {
     }
 
     /// Start the pipeline and trigger SDP negotiation.
-    ///
-    /// Also starts the input bridge worker if available, and spawns a
-    /// dedicated input processing thread for low-latency input forwarding
-    /// (see issue #22).
-    ///
-    /// The pipeline is already in READY state from `new()` (encoder warm-up,
-    /// issue #25), so this only needs the READY→PLAYING transition.
     pub fn start(self: &Arc<Self>) -> Result<(), String> {
         // Start the input handler (if available).
         if let Some(ref handler) = self.input_handler
@@ -1100,14 +1060,8 @@ impl WebRtcPipeline {
             // Non-fatal — streaming works without input forwarding.
         }
 
-        // Spawn the dedicated input processing thread (issue #22).
-        // This decouples input forwarding from the GStreamer data channel
-        // callback, so the synchronous InputBridge IPC doesn't block
-        // pipeline-control message handling.
         if self.input_handler.is_some() {
-            // Bounded channel: 256 slots provides ~4 seconds of input at 60
-            // events/sec. If the channel fills (worker blocked), try_send
-            // drops the message rather than blocking the GStreamer thread.
+            // Drop messages on overflow so a blocked worker cannot stall GStreamer.
             let (tx, rx) = std::sync::mpsc::sync_channel::<enzremote_control::ControlMessage>(256);
             let weak = Arc::downgrade(self);
             let handle = std::thread::Builder::new()
@@ -1135,29 +1089,11 @@ impl WebRtcPipeline {
             *self.input_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
         }
 
-        // Pipeline is already in READY state from new() (encoder warm-up).
-        //
-        // State transition order matters for PipeWire/DMA-BUF sources:
-        //   1. set_state(Playing) — connects pipewiresrc to PipeWire,
-        //      negotiates caps, starts data flow
-        //   2. create_data_channel() — triggers on-negotiation-needed,
-        //      which calls create_offer()
-        //
-        // If we created the data channel before PLAYING, webrtcbin would
-        // try to generate the SDP offer while pipewiresrc has no caps yet
-        // (it hasn't connected to PipeWire). The offer promise would hang
-        // or fail, and the offer_sent flag would prevent retries.
-        //
-        // For fixed-caps sources (fdsrc, videotestsrc), the order doesn't
-        // matter because caps are known at parse time. But the
-        // PLAYING-first order works for all source types.
+        // Start PipeWire before creating the data channel so offer generation can resolve its caps.
         self.pipeline
             .set_state(gst::State::Playing)
             .map_err(|e| format!("failed to start pipeline: {e}"))?;
 
-        // Now that the pipeline is PLAYING and caps are negotiated,
-        // create the data channel. This triggers on-negotiation-needed
-        // → create_offer() with valid caps.
         self.create_data_channel()?;
 
         // PLAYING does not imply negotiated RTP caps. Offering H.264 before
@@ -1179,9 +1115,6 @@ impl WebRtcPipeline {
             gst::glib::ControlFlow::Continue
         });
 
-        // Watch the pipeline bus for errors and EOS. This catches encoder
-        // failures, capture subprocess death (fdsrc EOF → EOS), and other
-        // GStreamer-level errors that would otherwise go unnoticed.
         if let Some(bus) = self.pipeline.bus() {
             let weak = Arc::downgrade(self);
             let guard = bus
@@ -1212,7 +1145,6 @@ impl WebRtcPipeline {
             *self._bus_watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
         }
 
-        // Negotiation is triggered by on-negotiation-needed when Playing.
         Ok(())
     }
 
@@ -1275,12 +1207,9 @@ impl WebRtcPipeline {
     /// Stop the pipeline gracefully (also stops the input handler, input
     /// fast-path thread, and grim capture).
     pub fn stop(&self) {
-        // Stop the input fast-path thread by dropping the sender.
-        // This causes the receiver's `recv()` to return `Err`, breaking
-        // the loop and allowing the thread to exit.
         {
             let mut tx_guard = self.input_tx.lock().unwrap_or_else(|e| e.into_inner());
-            *tx_guard = None; // Drop the sender → receiver gets disconnected.
+            *tx_guard = None;
         }
         // Join the thread to ensure clean shutdown.
         if let Ok(mut guard) = self.input_thread.lock()
@@ -1361,8 +1290,6 @@ impl WebRtcPipeline {
 
         let fifo_path = Self::create_grim_fifo()?;
 
-        // Guard struct to clean up the FIFO on error paths.
-        // Ownership is transferred on success via `defuse()`.
         struct FifoGuard(Option<std::path::PathBuf>);
         impl FifoGuard {
             fn defuse(&mut self) {
@@ -1381,9 +1308,7 @@ impl WebRtcPipeline {
         let xdg_runtime =
             std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/user/1000".to_string());
 
-        // Launch screencopy writing to FIFO, reading READY from stderr.
-        // The tool writes "READY W H STRIDE FMT\n" to stdout, then raw
-        // pixel data. We redirect stdout to the FIFO.
+        // Keep readiness and raw frames on separate descriptors.
         let fifo_str = fifo_path.to_str().ok_or("FIFO path not valid UTF-8")?;
 
         // Request BGRA from the compositor — this is the native SHM format
@@ -1413,8 +1338,6 @@ impl WebRtcPipeline {
             framerate
         );
 
-        // Open FIFO for reading. The screencopy tool writes READY header
-        // then raw RGB data.
         let fifo_reader = std::fs::File::open(&fifo_path)
             .map_err(|e| format!("failed to open screencopy FIFO: {e}"))?;
 
@@ -1461,9 +1384,7 @@ impl WebRtcPipeline {
         let _stride: u32 = parts[3].parse().map_err(|_| "bad screencopy stride")?;
         let fmt = parts[4];
 
-        // Map screencopy format to GStreamer rawvideoparse enum name.
-        // The `format` property uses lowercase enum names (e.g. "bgrx"),
-        // NOT the caps-string names (e.g. "BGRx").
+        // rawvideoparse takes lowercase format enum names.
         let gst_format = match fmt {
             "bgra" => "bgrx", // 32-bit BGRA → treat as BGRx (ignore alpha)
             "rgb" => "rgb",
@@ -1484,7 +1405,6 @@ impl WebRtcPipeline {
         // advances RTP time faster than wall time and grows the receiver's delay.
         let source_desc = raw_capture_source(fd, gst_format, cap_w, cap_h, framerate);
 
-        // Success — don't clean up the FIFO on drop; it's now owned by the caller.
         fifo_guard.defuse();
         Ok((source_desc, child, fifo_path, fifo_reader, cap_w, cap_h))
     }
@@ -1944,12 +1864,7 @@ impl WebRtcPipeline {
     }
 
     fn create_offer(self: &Arc<Self>) {
-        // Guard: only create an offer when the pipeline is PLAYING.
-        // With pipewiresrc, on-negotiation-needed fires during the
-        // READY→PAUSED→PLAYING transition before caps are negotiated.
-        // webrtcbin can't build an SDP offer without caps, so the
-        // promise hangs forever. Skip early calls and let the
-        // post-PLAYING explicit trigger in start() handle it.
+        // Before PLAYING, PipeWire may have no caps and offer creation can stall.
         let (_, current, _) = self.pipeline.state(gst::ClockTime::ZERO);
         if current < gst::State::Playing {
             return;
@@ -2253,12 +2168,7 @@ impl WebRtcPipeline {
         }
     }
 
-    /// Process client-reported network stats for adaptive bitrate control.
-    ///
-    /// Called when the client sends a `NetworkStats` data channel message.
-    /// Adjusts encoder bitrate using AIMD (Additive Increase, Multiplicative
-    /// Decrease) based on packet loss. Also tracks quality degradation level
-    /// (issue #26) and notifies the client when it changes.
+    /// Adjusts bitrate using reported loss and notifies the client when quality changes.
     fn handle_network_stats(&self, packet_loss: f64, rtt_ms: f64) {
         if self.gcc_negotiated.load(Ordering::Relaxed) {
             return;
@@ -2340,9 +2250,7 @@ impl WebRtcPipeline {
             eprintln!("webrtc-server: focus_window: invalid address: {window_address}");
             return;
         }
-        // Dispatchers in this Hyprland build are lazy objects that must be
-        // wrapped with hl.dispatch().
-        // First focus the window, then fullscreen it to fill the viewport.
+        // Lua dispatchers are lazy and require hl.dispatch().
         let eval_cmd = format!(
             "hl.dispatch(hl.dsp.focus({{ window = \"address:{window_address}\" }})) \
              hl.dispatch(hl.dsp.window.fullscreen())"
@@ -2355,17 +2263,8 @@ impl WebRtcPipeline {
         }
     }
 
-    /// Handle an in-band resize request from the client (issue #24).
-    ///
-    /// Resizes the nested Hyprland compositor viewport with a Lua `eval`,
-    /// adjusts the ABR bitrate ceiling proportionally, and requests a
-    /// keyframe so the client can decode immediately at the new resolution.
-    ///
-    /// Note: the GStreamer pipeline capture (screencopy/grim) uses fixed-size
-    /// buffers. A full pipeline restart may be needed for the capture to
-    /// produce frames at the new resolution. The signaling-level
-    /// `session_resize` path handles that. This in-band path is best-effort
-    /// for immediate compositor reflow.
+    /// Reflow the nested compositor immediately. A signaling resize can also
+    /// restart capture when the pipeline's fixed-size buffers need to change.
     fn handle_resize(&self, width: u32, height: u32) {
         // Validate dimensions: min 100, max 7680, must be even for H.264.
         if width < 100 || height < 100 || width > 7680 || height > 7680 {
@@ -2479,11 +2378,7 @@ impl WebRtcPipeline {
         }
     }
 
-    /// Handle a launch_app request from the client (issue #30).
-    ///
-    /// If the app is already running (matched by WM class), focuses it
-    /// instead of spawning a duplicate. Only launches a new instance if
-    /// no matching window exists.
+    /// Focuses an existing window by class or starts the requested allowlisted app.
     fn handle_launch_app(&self, app_id: &str) {
         // Allowlist: app_id → (command, wm_class for matching).
         let (cmd, wm_class): (&str, &str) = match app_id {
@@ -2910,7 +2805,7 @@ mod tests {
         let after_loss = abr.current_kbps;
         assert!(after_loss < 8000);
 
-        // Move last_decrease into the past so hysteresis doesn't block recovery.
+        // Age the previous decrease past the hysteresis interval.
         abr.last_decrease = std::time::Instant::now() - std::time::Duration::from_secs(10);
 
         // Simulate recovery — many good reports

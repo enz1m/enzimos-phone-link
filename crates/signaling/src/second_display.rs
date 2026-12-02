@@ -50,7 +50,7 @@ pub struct VirtualDisplay {
 pub struct Monitor {
     /// Connector, e.g. `DP-1` (`second_display_start.output`).
     pub connector: String,
-    /// Product name for display ("Dell U2723QE").
+    /// Monitor name for display.
     pub name: String,
     pub width: u32,
     pub height: u32,
@@ -120,7 +120,7 @@ pub fn monitors_cached() -> Vec<Monitor> {
     let stale = cache.as_ref().is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(5));
     let current = cache.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
     if stale && let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        // Mark as fresh now so one refresh runs at a time.
+        // Reserve this refresh before spawning another background task.
         *cache = Some((std::time::Instant::now(), current.clone()));
         runtime.spawn(async {
             if let Ok(list) = monitors().await {

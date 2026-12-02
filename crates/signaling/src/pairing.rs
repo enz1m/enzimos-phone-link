@@ -14,8 +14,6 @@
 //! - One-time tokens are removed after first use (even if the connection fails)
 //! - Tokens have a configurable TTL (default 5 minutes)
 //! - Permanent device tokens are long-lived and can be revoked by the server
-//! - Token lookup uses standard HashMap; timing side-channels are not a
-//!   practical threat for a LAN signaling server
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -238,7 +236,6 @@ impl PairingStore {
         if self.pairing_tokens.contains_key(&token) {
             return false;
         }
-        // Purge expired tokens before checking the cap — don't count dead tokens.
         self.purge_expired();
         if self.pairing_tokens.len() >= MAX_PAIRING_TOKENS {
             eprintln!(
@@ -281,10 +278,8 @@ impl PairingStore {
     /// Returns `Err` if device token generation fails (e.g. `/dev/urandom`
     /// unavailable).
     pub fn consume_pairing_token(&mut self, token: &str) -> Result<Option<String>, String> {
-        // Remove expired tokens first.
         self.purge_expired();
 
-        // Try to remove the token (single use).
         let entry = match self.pairing_tokens.remove(token) {
             Some(e) => e,
             None => return Ok(None),
@@ -498,11 +493,9 @@ fn generate_device_token() -> Result<String, String> {
 fn check_persistence_permissions(path: &std::path::Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("cannot stat file: {e}"))?;
-    // Reject symlinks — prevents symlink injection attacks.
     if meta.file_type().is_symlink() {
         return Err("file is a symlink".into());
     }
-    // Check permissions — must have no group/world bits set.
     let mode = meta.mode() & 0o777;
     if mode & 0o077 != 0 {
         return Err(format!(
@@ -559,7 +552,6 @@ mod tests {
     fn expired_token_not_consumable() {
         let mut store = PairingStore::with_ttl(Duration::from_millis(1));
         store.add_pairing_token("token1".into());
-        // Wait for expiry.
         std::thread::sleep(Duration::from_millis(10));
         assert!(
             store
@@ -576,7 +568,6 @@ mod tests {
         let path = dir.join("test_tokens");
         let _ = std::fs::remove_file(&path);
 
-        // Create store with persistence and register a device token.
         {
             let mut store = PairingStore::new().with_persistence(path.clone());
             store
@@ -588,7 +579,6 @@ mod tests {
             assert_eq!(store.device_token_count(), 2);
         }
 
-        // Create a new store from the same file — tokens should be loaded.
         {
             let store = PairingStore::new().with_persistence(path.clone());
             assert_eq!(store.device_token_count(), 2);
@@ -596,7 +586,6 @@ mod tests {
             assert!(store.validate_device_token("dt-persist-2"));
         }
 
-        // Clean up.
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }
@@ -654,11 +643,9 @@ mod tests {
     #[test]
     fn pairing_token_cap_enforced() {
         let mut store = PairingStore::new();
-        // Add MAX_PAIRING_TOKENS tokens.
         for i in 0..MAX_PAIRING_TOKENS {
             assert!(store.add_pairing_token(format!("tok-{i}")));
         }
-        // One more should be rejected.
         assert!(!store.add_pairing_token("tok-overflow".into()));
         assert_eq!(store.pairing_token_count(), MAX_PAIRING_TOKENS);
     }
@@ -671,7 +658,6 @@ mod tests {
                 .register_device_token(format!("dt-{i}"), format!("dev-{i}"))
                 .unwrap();
         }
-        // One more should fail.
         let err = store.register_device_token("dt-overflow".into(), "dev-overflow".into());
         assert!(err.is_err());
         assert!(err.unwrap_err().contains("maximum"));
@@ -685,7 +671,6 @@ mod tests {
         // Write with default 0644 perms (world-readable).
         std::fs::write(&path, "dt-secret secret-device\n").unwrap();
 
-        // with_persistence should reject the file and load 0 tokens.
         let store = PairingStore::new().with_persistence(path.clone());
         assert_eq!(store.device_token_count(), 0);
 
@@ -706,7 +691,6 @@ mod tests {
         write_private_file(&real_path, b"dt-linked linked-device\n").unwrap();
         std::os::unix::fs::symlink(&real_path, &link_path).unwrap();
 
-        // Loading via symlink should be rejected.
         let store = PairingStore::new().with_persistence(link_path.clone());
         assert_eq!(store.device_token_count(), 0);
 

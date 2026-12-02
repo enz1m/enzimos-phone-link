@@ -154,7 +154,6 @@ impl WebRtcBridge {
         callback: FromWebRtcCallback,
         env_vars: &[(&str, &str)],
     ) -> Result<(), String> {
-        // ── Phase 1: validate + reserve (short lock) ─────────────────
         let socket_path;
         {
             let mut sessions = self.sessions.lock().await;
@@ -164,8 +163,6 @@ impl WebRtcBridge {
                 ));
             }
 
-            // Validate session_id: must be non-empty, within length limit, and
-            // contain only safe characters (alphanumeric, hyphen, underscore).
             if session_id.is_empty() {
                 return Err("session_id must not be empty".to_string());
             }
@@ -195,24 +192,18 @@ impl WebRtcBridge {
                 ));
             }
 
-            // Insert a Starting reservation so concurrent callers know a
-            // launch is in progress for this session_id.
+            // Reserve the session ID before releasing the lock for worker startup.
             sessions.insert(session_id.to_string(), SessionSlot::Starting);
-            // Lock is dropped here — slow I/O happens outside.
         }
 
-        // ── Phase 2: spawn + READY + connect (no lock held) ──────────
-        // Helper macro to remove the reservation on error.
         let remove_reservation = |sessions: &mut HashMap<String, SessionSlot>, sid: &str| {
             if let Some(SessionSlot::Starting) = sessions.get(sid) {
                 sessions.remove(sid);
             }
         };
 
-        // Clean up stale socket.
         let _ = tokio::fs::remove_file(&socket_path).await;
 
-        // Launch the WebRTC server process.
         let mut cmd = Command::new(&self.binary_path);
         cmd.arg(
             socket_path
@@ -327,7 +318,6 @@ impl WebRtcBridge {
 
         let (read_half, write_half) = stream.into_split();
 
-        // ── Phase 3: promote reservation to Running (short lock) ─────
         let session_id_owned = session_id.to_string();
         let sessions_for_reader = self.sessions.clone();
         let cb = callback;
@@ -468,7 +458,6 @@ impl WebRtcBridge {
         let mut sessions = self.sessions.lock().await;
         match sessions.remove(session_id) {
             Some(SessionSlot::Running(mut process)) => {
-                // Drop lock before potentially slow I/O.
                 drop(sessions);
                 Self::stop_process(&mut process).await;
                 Ok(())
@@ -516,14 +505,10 @@ impl WebRtcBridge {
             .count()
     }
 
-    // ── Internal ──────────────────────────────────────────────────────
-
     /// Gracefully stop a single process: send Shutdown, wait, then kill.
     async fn stop_process(process: &mut WebRtcProcess) {
-        // Send shutdown command (best-effort, with timeout).
         let _ = Self::send_ipc_msg(&mut process.ipc_write, &ToWebRtc::Shutdown).await;
 
-        // Wait for graceful exit with timeout.
         let graceful = tokio::time::timeout(
             std::time::Duration::from_secs(GRACEFUL_SHUTDOWN_SECS),
             process.child.wait(),
@@ -531,13 +516,11 @@ impl WebRtcBridge {
         .await;
 
         if graceful.is_err() {
-            // Process didn't exit in time — force kill.
             eprintln!("webrtc-bridge: process did not exit gracefully, sending SIGKILL");
             let _ = process.child.kill().await;
             let _ = process.child.wait().await;
         }
 
-        // Clean up socket file.
         let _ = tokio::fs::remove_file(&process.socket_path).await;
     }
 
@@ -671,7 +654,6 @@ except FileNotFoundError:
 "#,
         )
         .expect("failed to write mock script");
-        // Make executable.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -708,7 +690,6 @@ except FileNotFoundError:
 
         let bridge = WebRtcBridge::new(wrapper.clone(), test_dir.clone());
 
-        // Track IPC messages from the mock server.
         let offer_count = Arc::new(AtomicUsize::new(0));
         let ice_count = Arc::new(AtomicUsize::new(0));
         let connected_count = Arc::new(AtomicUsize::new(0));
@@ -745,17 +726,14 @@ except FileNotFoundError:
             }
         });
 
-        // Start the stream.
         let result = bridge.start_stream("test-session", callback).await;
         assert!(result.is_ok(), "start_stream failed: {:?}", result.err());
         assert!(bridge.has_stream("test-session").await);
 
-        // Wait for the Connected message (with timeout).
         tokio::time::timeout(std::time::Duration::from_secs(10), all_received.notified())
             .await
             .expect("timed out waiting for Connected from mock server");
 
-        // Verify we received all expected messages.
         assert_eq!(offer_count.load(Ordering::Relaxed), 1, "expected 1 offer");
         assert_eq!(
             ice_count.load(Ordering::Relaxed),
@@ -768,7 +746,6 @@ except FileNotFoundError:
             "expected 1 Connected"
         );
 
-        // Send an answer to the mock server.
         let answer_result = bridge
             .send_answer("test-session", "v=0\r\no=answer\r\n")
             .await;
@@ -778,7 +755,6 @@ except FileNotFoundError:
             answer_result.err()
         );
 
-        // Send an ICE candidate to the mock server.
         let ice_result = bridge
             .send_ice(
                 "test-session",
@@ -792,7 +768,6 @@ except FileNotFoundError:
             ice_result.err()
         );
 
-        // Stop the stream.
         let stop_result = bridge.stop_stream("test-session").await;
         assert!(
             stop_result.is_ok(),
@@ -801,7 +776,6 @@ except FileNotFoundError:
         );
         assert!(!bridge.has_stream("test-session").await);
 
-        // Cleanup.
         let _ = std::fs::remove_dir_all(&test_dir);
     }
 
@@ -827,18 +801,15 @@ except FileNotFoundError:
         let bridge = WebRtcBridge::new(wrapper, test_dir.clone());
         let cb: FromWebRtcCallback = Arc::new(|_, _| {});
 
-        // Start two sessions.
         bridge.start_stream("sess-a", cb.clone()).await.unwrap();
         bridge.start_stream("sess-b", cb).await.unwrap();
         assert!(bridge.has_stream("sess-a").await);
         assert!(bridge.has_stream("sess-b").await);
 
-        // Stop all.
         bridge.stop_all().await;
         assert!(!bridge.has_stream("sess-a").await);
         assert!(!bridge.has_stream("sess-b").await);
 
-        // Cleanup.
         let _ = std::fs::remove_dir_all(&test_dir);
     }
 
@@ -998,7 +969,6 @@ sys.exit(1)
         assert!(result.is_ok(), "start_stream failed: {:?}", result.err());
         assert!(bridge.has_stream("crash-test").await);
 
-        // Wait for the crash-detection error callback.
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
             error_notifier.notified(),
@@ -1011,8 +981,6 @@ sys.exit(1)
             "expected error callback from crash"
         );
 
-        // The session should be auto-cleaned up.
-        // Give the cleanup task a moment to complete.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             !bridge.has_stream("crash-test").await,

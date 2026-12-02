@@ -33,7 +33,7 @@ admits unauthenticated loopback tools for development only.
 An unpaired phone sends `pair_request` instead of `hello`:
 
 ```json
-{"type":"pair_request","v":1,"device_id":"android-1a2b","device_name":"Xiaomi Mi 10T","client_nonce":"<32 hex>"}
+{"type":"pair_request","v":1,"device_id":"android-1a2b","device_name":"Phone","client_nonce":"<32 hex>"}
 ```
 
 The host replies `pair_pending` (`host_id`, `host_name`, `host_nonce`,
@@ -120,8 +120,8 @@ entry in the XDG data directories (user, system, Flatpak exports), filtered
 like a desktop launcher: `Type=Application`, not `NoDisplay`/`Hidden`,
 `OnlyShowIn`/`NotShowIn` against `XDG_CURRENT_DESKTOP`, `TryExec` and the
 `Exec` program present, localized `Name`/`Comment` for the host locale.
-`Terminal=true` entries are not offered yet. `computer_info.app_revision`
-changes whenever the catalog does, so clients refetch only then.
+`Terminal=true` entries are excluded. Compare `computer_info.app_revision` to
+refresh the catalog only when it changes.
 
 ### app_icons
 
@@ -154,8 +154,8 @@ a second instance would only open a window there, or would share and could
 overwrite the running instance's per-user state (for example unsaved drafts).
 `session_list_result` sessions carry `app_id` when the host launched them.
 Demo-mode hosts reject `app_launch` rather than pretending an app was launched.
-Unknown/uninstalled apps return a user-visible error. This does not restrict the
-legacy `session_request` arbitrary-command API; that remains a release blocker.
+Unknown or uninstalled apps return a user-visible error. The separate
+`session_request` command path is restricted to development hosts that explicitly enable it.
 
 ### desktop_attach
 
@@ -274,7 +274,7 @@ Application-level ping for RTT measurement.
 {"type":"ping","v":1,"timestamp_ms":1721000000000}
 ```
 
-## Host Messages (17 types)
+## Host messages
 
 ### hello_ack
 Authentication accepted.
@@ -410,7 +410,7 @@ Sessions are bound to the device that created or resumed them:
 - `session_resume` -> resuming device becomes new owner
 - Ownership is checked for: `sdp`, `ice`, `session_resize`, `session_stop`,
   `stream_start`, `stream_stop`, `stream_pause`
-- Ownership is released on disconnect or session GC
+- Disconnect stops capture and releases borrowed windows. Private app sessions remain assigned to the paired device until stopped or collected.
 
 ## File transfer
 
@@ -465,7 +465,7 @@ clips marked sensitive.
 Phones with notification access mirror their notifications:
 ```json
 {"type":"phone_notification","v":1,"key":"0|com.whatsapp|1|…","app":"com.whatsapp","app_name":"WhatsApp",
- "title":"Anna","text":"Lunch?","icon":"<base64 PNG ≤32 KiB>","actions":[{"id":"0","title":"Reply","reply":true}]}
+ "title":"Contact","text":"Lunch?","icon":"<base64 PNG ≤32 KiB>","actions":[{"id":"0","title":"Reply","reply":true}]}
 {"type":"phone_notification_removed","v":1,"key":"…"}
 {"type":"phone_status","v":1,"battery":64,"charging":false}
 ```

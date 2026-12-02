@@ -21,16 +21,13 @@ const CONTROL_FD: RawFd = 0;
 pub fn run_eis_broker(socket: &Path) -> Result<(), String> {
     let control_fd = CONTROL_FD;
 
-    // Validate that fd 0 is a Unix socket (not stdin/terminal).
-    // Use send() with empty data as a socket probe — it will fail with
-    // ENOTSOCK if fd 0 is not a socket.
+    // An empty send distinguishes the inherited socket from an ordinary stdin.
     match send(control_fd, &[], MsgFlags::MSG_DONTWAIT) {
         Err(nix::errno::Errno::ENOTSOCK) => {
             return Err(
                 "fd 0 is not a Unix socket. The internal-eis-broker command must be launched by sessiond, not run directly.".into(),
             );
         }
-        // EAGAIN/EWOULDBLOCK is fine — it means it IS a socket.
         Err(nix::errno::Errno::EAGAIN) | Ok(_) => {}
         Err(e) => {
             return Err(format!(

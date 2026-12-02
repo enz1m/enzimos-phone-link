@@ -629,11 +629,10 @@ impl DesktopEntry {
         {
             return None;
         }
-        // Our own desktop helpers (Find My Phone) are not apps to stream.
         if desktop_id.starts_with("enzremote-") {
             return None;
         }
-        // Terminal apps need a terminal emulator around them; not offered yet.
+        // Terminal apps need an emulator and cannot be streamed directly.
         if self.flag("Terminal") {
             return None;
         }

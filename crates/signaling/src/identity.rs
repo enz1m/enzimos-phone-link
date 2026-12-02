@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Resolve the data directory (`ENZREMOTE_DATA_DIR`, else XDG data home).
 pub fn data_dir() -> Option<PathBuf> {
-    // Unit tests construct many servers; never let them write the user's
-    // real paired-device store.
+    // Isolate paired-device records from the user's live state during tests.
     if cfg!(test) {
         return None;
     }

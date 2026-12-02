@@ -570,9 +570,7 @@ fn terminate_pid_file(pid_file: &Path) -> Result<(), String> {
         i32::try_from(pid)
             .map_err(|_| format!("PID {pid} exceeds i32 range in {}", pid_file.display()))?,
     );
-    // Send SIGTERM to the process (not the process group — the PID file
-    // contains a PID, not a PGID, and the helper may share its group with
-    // other processes).
+    // Signal only the recorded PID because the process group may contain unrelated tasks.
     let _ = nix::sys::signal::kill(nix_pid, nix::sys::signal::Signal::SIGTERM);
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
@@ -1308,16 +1306,9 @@ fn start_input_broker(state: &SessionState) -> Result<UnixStream, String> {
     Ok(compositor_control)
 }
 
-/// Extract the starttime (field 22) from `/proc/pid/stat`.
-///
-/// The comm field (field 2) may contain spaces and parentheses,
-/// so we find the last `)` and count fields from there.
-/// Field 22 in the original stat line becomes field 20 (0-indexed)
-/// after stripping the first two fields (pid and comm).
+/// Reads start time from procfs stat. The command field may contain parentheses.
 fn parse_starttime(stat: &str) -> Option<&str> {
     let rest = stat.rsplit_once(')')?.1;
-    // After the closing paren, fields are 3..N (1-indexed).
-    // starttime is field 22 (1-indexed), so index 22-3 = 19 (0-indexed from rest).
     rest.split_whitespace().nth(19)
 }
 
@@ -1572,11 +1563,8 @@ fn is_socket(path: &Path) -> bool {
 }
 
 fn create_private_dir(path: &Path) -> io::Result<()> {
-    // Create the full path with correct permissions. Parents are created
-    // with create_dir_all, then the runtime root is restricted to 0o700.
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
-        // Restrict the runtime root (parent) to owner-only if possible.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1586,7 +1574,6 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     match nix::unistd::mkdir(path, nix::sys::stat::Mode::S_IRWXU) {
         Ok(()) => Ok(()),
         Err(nix::Error::EEXIST) => {
-            // Already exists; ensure it has correct permissions.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -1599,10 +1586,8 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
 }
 
 fn create_exclusive_dir(path: &Path) -> io::Result<()> {
-    // Atomically create the directory; fails if it already exists.
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
-        // Restrict the runtime root (parent) to owner-only.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

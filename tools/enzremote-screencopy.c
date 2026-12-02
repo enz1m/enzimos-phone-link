@@ -17,9 +17,7 @@
  *   Then: raw pixel data frames, each exactly width*height*bpp bytes.
  *   Frames are written continuously at the requested FPS.
  *
- * Unlike grim (which spawns a new process per frame), this keeps a
- * persistent Wayland connection and reuses SHM buffers, eliminating
- * ~10-15ms of process-spawn and protocol-negotiation overhead per frame.
+ * One Wayland connection reuses its shared-memory capture buffers across frames.
  */
 
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
@@ -44,7 +42,6 @@ static void handle_signal(int sig) {
     running = 0;
 }
 
-/* ── Globals ─────────────────────────────────────────────── */
 
 struct capture_state {
     struct wl_display *display;
@@ -52,7 +49,6 @@ struct capture_state {
     struct wl_output *output;
     struct zwlr_screencopy_manager_v1 *screencopy_mgr;
 
-    /* Frame buffer */
     struct wl_shm_pool *pool;
     struct wl_buffer *buffer;
     void *shm_data;
@@ -68,22 +64,18 @@ struct capture_state {
     /* Output FD (stdout or FIFO) */
     int out_fd;
 
-    /* Capture state machine */
     enum { IDLE, WAITING, READY, FAILED } status;
     bool buffer_done;  /* buffer() callback received */
 
-    /* Target FPS */
     int target_fps;
 
     /* Output format: 0 = native (BGRA/XRGB), 1 = convert to RGB */
     int output_rgb;
 
-    /* Stats */
     uint64_t frames_captured;
     uint64_t frames_written;
 };
 
-/* ── SHM buffer allocation ───────────────────────────────── */
 
 static int create_shm_file(size_t size) {
     char name[] = "/enzremote-screencopy-XXXXXX";
@@ -98,7 +90,6 @@ static int create_shm_file(size_t size) {
 }
 
 static bool alloc_buffer(struct capture_state *state) {
-    /* Free previous */
     if (state->buffer) {
         wl_buffer_destroy(state->buffer);
         state->buffer = NULL;
@@ -139,7 +130,6 @@ static bool alloc_buffer(struct capture_state *state) {
     return true;
 }
 
-/* ── wlr-screencopy callbacks ────────────────────────────── */
 
 static void frame_buffer(void *data,
                          struct zwlr_screencopy_frame_v1 *frame,
@@ -191,14 +181,12 @@ static void frame_failed(void *data,
     state->status = FAILED;
 }
 
-/* damage event (protocol v3) – ignored, we capture full frames */
 static void frame_damage(void *data,
                          struct zwlr_screencopy_frame_v1 *frame,
                          uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     (void)data; (void)frame; (void)x; (void)y; (void)w; (void)h;
 }
 
-/* linux_dmabuf event – we don't use DMA-BUF, ignore */
 static void frame_linux_dmabuf(void *data,
                                struct zwlr_screencopy_frame_v1 *frame,
                                uint32_t fmt, uint32_t w, uint32_t h) {
@@ -209,7 +197,6 @@ static void frame_linux_dmabuf(void *data,
 static void frame_buffer_done(void *data,
                               struct zwlr_screencopy_frame_v1 *frame) {
     (void)data; (void)frame;
-    /* We already handle buffer allocation in frame_buffer */
 }
 
 static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
@@ -222,7 +209,6 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
     .buffer_done = frame_buffer_done,
 };
 
-/* ── Registry ────────────────────────────────────────────── */
 
 static void registry_global(void *data, struct wl_registry *registry,
                             uint32_t name, const char *interface,
@@ -234,7 +220,6 @@ static void registry_global(void *data, struct wl_registry *registry,
                                        &wl_shm_interface, 1);
     } else if (strcmp(interface, wl_output_interface.name) == 0) {
         if (!state->output) {
-            /* Bind the first output */
             state->output = wl_registry_bind(registry, name,
                                               &wl_output_interface, 1);
         }
@@ -257,7 +242,6 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_global_remove,
 };
 
-/* ── Time helpers ────────────────────────────────────────── */
 
 static uint64_t now_us(void) {
     struct timespec ts;
@@ -280,7 +264,6 @@ static void bgra_to_rgb(const uint8_t *src, uint8_t *dst,
     }
 }
 
-/* ── Write helpers ───────────────────────────────────────── */
 
 static bool write_all(int fd, const void *buf, size_t count) {
     const uint8_t *p = buf;
@@ -296,7 +279,6 @@ static bool write_all(int fd, const void *buf, size_t count) {
     return true;
 }
 
-/* ── Main ────────────────────────────────────────────────── */
 
 int main(int argc, char *argv[]) {
     if (getenv("ENZREMOTE_CAPTURE_OUTPUT")) {
@@ -310,7 +292,6 @@ int main(int argc, char *argv[]) {
         .output_rgb = 1, /* default: convert to RGB for rawvideoparse */
     };
 
-    /* Parse args */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
             state.target_fps = atoi(argv[++i]);
@@ -329,7 +310,6 @@ int main(int argc, char *argv[]) {
     signal(SIGTERM, handle_signal);
     signal(SIGPIPE, SIG_IGN); /* Don't crash on broken pipe */
 
-    /* Connect to Wayland */
     state.display = wl_display_connect(NULL);
     if (!state.display) {
         fprintf(stderr, "screencopy: cannot connect to Wayland\n");
@@ -362,7 +342,6 @@ int main(int argc, char *argv[]) {
     while (state.status == WAITING && running) {
         if (wl_display_dispatch(state.display) < 0) break;
         if (state.buffer_done && state.status == WAITING) {
-            /* Got dimensions, now copy the frame */
             zwlr_screencopy_frame_v1_copy(probe_frame, state.buffer);
             state.buffer_done = false;
         }
@@ -375,7 +354,6 @@ int main(int argc, char *argv[]) {
     }
     zwlr_screencopy_frame_v1_destroy(probe_frame);
 
-    /* Allocate RGB conversion buffer if needed */
     uint8_t *rgb_buf = NULL;
     size_t rgb_size = 0;
     const char *fmt_name;
@@ -396,16 +374,13 @@ int main(int argc, char *argv[]) {
         out_stride = state.stride;
     }
 
-    /* Print READY line */
     dprintf(state.out_fd, "READY %u %u %u %s\n",
             state.width, state.height, out_stride, fmt_name);
 
-    /* Capture loop */
     uint64_t frame_interval_us = 1000000ULL / (uint64_t)state.target_fps;
     uint64_t next_frame = now_us();
 
     while (running) {
-        /* Throttle to target FPS */
         uint64_t now = now_us();
         if (next_frame > now) {
             usleep((useconds_t)(next_frame - now));
@@ -416,7 +391,6 @@ int main(int argc, char *argv[]) {
             next_frame = now_us() + frame_interval_us;
         }
 
-        /* Request frame capture */
         struct zwlr_screencopy_frame_v1 *frame =
             zwlr_screencopy_manager_v1_capture_output(
                 state.screencopy_mgr, 0, state.output);
@@ -449,7 +423,6 @@ int main(int argc, char *argv[]) {
 
         state.frames_captured++;
 
-        /* Write frame data */
         bool ok;
         if (state.output_rgb) {
             bgra_to_rgb(state.shm_data, rgb_buf,
@@ -460,13 +433,11 @@ int main(int argc, char *argv[]) {
         }
 
         if (!ok) {
-            /* Broken pipe or write error — reader is gone */
             break;
         }
         state.frames_written++;
     }
 
-    /* Cleanup */
     free(rgb_buf);
     if (state.buffer) wl_buffer_destroy(state.buffer);
     if (state.pool) wl_shm_pool_destroy(state.pool);

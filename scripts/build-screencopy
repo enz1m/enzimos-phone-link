@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build the wlr-screencopy capture tool (enzremote-screencopy).
-#
-# Uses zwlr_screencopy_manager_v1 to capture frames from a Wayland
-# compositor with persistent connection and SHM buffer reuse.
-# Much lower latency than spawning grim per frame.
+# Build the capture helper, which reuses shared-memory buffers across frames.
 
 project_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 compositor_root=${ENZUI_COMPOSITOR_SETUP_DIR:?Set ENZUI_COMPOSITOR_SETUP_DIR to the initialized Shell source checkout}

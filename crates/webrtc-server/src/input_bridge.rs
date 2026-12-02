@@ -1,31 +1,5 @@
-//! Input bridge that spawns and communicates with the `enzremote-input-eis`
-//! C worker process. Receives parsed control messages from the WebRTC data
-//! channel and forwards input events to the compositor via libei.
-//!
-//! # Architecture
-//!
-//! ```text
-//! WebRTC data channel
-//!     |-- JSON string
-//!     v
-//! parse_control_message()
-//!     |-- ControlMessage
-//!     v
-//! InputBridge::send()
-//!     |-- line protocol ("pointer 123 456 0\n")
-//!     v
-//! enzremote-input-eis (C worker, stdin/stdout)
-//!     |-- libei
-//!     v
-//! Compositor (Hyprland)
-//! ```
-//!
-//! # Environment Variables
-//!
-//! The bridge reads these from the process environment (set by sessiond):
-//!
-//! - `ENZREMOTE_EIS_BROKER_FD`: Inherited file descriptor for the EIS broker
-//! - `ENZREMOTE_INPUT_EIS_HELPER`: Path to the `enzremote-input-eis` binary
+//! Forward WebRTC input to a libei worker. Set `ENZREMOTE_EIS_BROKER_FD`
+//! to the inherited broker fd and `ENZREMOTE_INPUT_EIS_HELPER` to the worker binary.
 
 use enzremote_control::ControlMessage;
 use std::io::{BufRead, BufReader, Write};
@@ -122,14 +96,7 @@ impl InputBridge {
             .ok_or_else(|| "input worker has no stdout".to_string())?;
         let mut stdout = BufReader::new(stdout);
 
-        // Wait for READY line with timeout.
-        // NOTE: The pipe is blocking, so read_line will block if the child
-        // hangs without writing. The WouldBlock branch below is a defensive
-        // fallback (in case the fd is set non-blocking externally). For a
-        // proper non-blocking timeout, use a background thread + mpsc channel
-        // (as the loopback InputBridge does). In practice, the child either
-        // writes READY quickly or exits, so the blocking read is acceptable
-        // for the webrtc-server use case.
+        // The blocking pipe read can outlive the deadline if the child never reports readiness.
         let start = std::time::Instant::now();
         let timeout = std::time::Duration::from_secs(5);
         let mut ready_line = String::new();

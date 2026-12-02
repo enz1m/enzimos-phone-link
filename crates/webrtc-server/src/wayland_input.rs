@@ -67,15 +67,12 @@ impl WaylandInputBridge {
             .and_then(|s| s.parse().ok())
             .unwrap_or(1216);
 
-        // Find the helper binary. Check several locations.
         let helper_path = std::env::var("ENZREMOTE_INPUT_WL_HELPER")
             .ok()
             .map(PathBuf::from)
             .or_else(|| {
-                // Look relative to the current binary.
                 let exe = std::env::current_exe().ok()?;
                 let dir = exe.parent()?;
-                // target/debug/enzremote-webrtc-server -> target/input-wl/enzremote-input-wl
                 let candidate = dir.parent()?.join("input-wl").join("enzremote-input-wl");
                 if candidate.is_file() {
                     Some(candidate)
@@ -263,7 +260,6 @@ impl WaylandInputBridge {
             None => return Ok(()), // Pipeline control, no action needed.
         };
 
-        // Debug: log touch/pointer events to trace coordinate mapping.
         if cfg!(debug_assertions) {
             match message {
                 ControlMessage::Touch {

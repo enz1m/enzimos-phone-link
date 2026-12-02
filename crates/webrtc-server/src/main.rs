@@ -74,8 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = UnixListener::bind(socket_path)
         .map_err(|e| format!("failed to bind IPC socket at {socket_path}: {e}"))?;
 
-    // Restrict socket permissions so only the owning user can connect.
-    // Without this, any local user could inject IPC messages.
+    // Restrict IPC to the owning user.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -246,10 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pipeline = WebRtcPipeline::new(source, encoder, ipc_sender, input_handler)?;
 
-    // Print readiness on stdout (parent process reads this).
-    // Explicit flush is required because stdout is block-buffered when
-    // connected to a pipe (which it will be when launched by the
-    // signaling server).
+    // Flush readiness explicitly because the parent reads it from a pipe.
     println!("READY {socket_path}");
     let _ = std::io::stdout().flush();
 
@@ -287,12 +283,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut line_buf = String::new();
         loop {
             line_buf.clear();
-            // Read one line. The size check below is post-hoc (read_line
-            // has already allocated the full line). This is acceptable because
-            // the IPC peer is the signaling server on the same machine, which
-            // already enforces MAX_IPC_MESSAGE_SIZE. A true bounded reader
-            // (e.g., BufRead::take) could prevent the allocation but adds
-            // complexity for this non-network-facing boundary.
+            // The same-user signaling peer bounds each IPC line before sending.
             match reader.read_line(&mut line_buf) {
                 Ok(0) => {
                     eprintln!("webrtc-server: IPC read: EOF");
@@ -335,14 +326,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // Run the GLib main loop on the main thread.
-    //
-    // webrtcbin requires the GLib main context to be iterated for ICE/DTLS
-    // processing. Without it, ICE candidates are exchanged but connectivity
-    // checks never execute, and the connection never establishes.
-    //
-    // The bus watch (installed in pipeline.start()) handles error/EOS on
-    // this same main context. The IPC reader thread handles signaling.
+    // WebRTC needs the GLib main context to run ICE, DTLS and bus callbacks.
     let main_loop = gst::glib::MainLoop::new(None, false);
 
     // Periodically check for pipeline errors and IPC reader death.

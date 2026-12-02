@@ -340,7 +340,6 @@ static struct ascii_key ascii_to_key(char c) {
     if (c >= 'a' && c <= 'z') {
         /* KEY_Q=16 ... KEY_P=25, KEY_A=30 ... KEY_L=38, KEY_Z=44 ... KEY_M=50 */
         static const unsigned int lower[] = {
-            /* a-z */
             30, 48, 46, 32, 18, 33, 34, 35, 23, 36,
             37, 38, 50, 49, 24, 25, 16, 19, 31, 20,
             22, 47, 17, 45, 21, 44
@@ -373,7 +372,6 @@ static struct ascii_key ascii_to_key(char c) {
         case ',':  result.code = 51; break;  /* KEY_COMMA */
         case '.':  result.code = 52; break;  /* KEY_DOT */
         case '/':  result.code = 53; break;  /* KEY_SLASH */
-        /* Shifted symbols */
         case '!':  result.code = 2;  result.shift = 1; break;
         case '@':  result.code = 3;  result.shift = 1; break;
         case '#':  result.code = 4;  result.shift = 1; break;
@@ -481,7 +479,6 @@ static int worker_command(struct worker_state *state, const char *line) {
     /* text command: "text <string>\n" — everything after "text " is the text */
     if (strncmp(line, "text ", 5) == 0) {
         const char *text = line + 5;
-        /* Strip trailing newline if present */
         size_t len = strlen(text);
         char buf[4097]; /* max text is 4096 + NUL */
         if (len == 0 || len > 4096)

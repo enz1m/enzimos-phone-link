@@ -1568,7 +1568,6 @@ mod tests {
         for json in messages {
             let parsed = parse_client_message(json);
             assert!(parsed.is_ok(), "failed to parse: {json}");
-            // Serialize and re-parse to verify roundtrip.
             let serialized = serde_json::to_string(&parsed.unwrap()).unwrap();
             let reparsed = parse_client_message(&serialized);
             assert!(reparsed.is_ok(), "roundtrip failed for: {json}");
@@ -1577,11 +1576,9 @@ mod tests {
 
     #[test]
     fn device_id_rejects_unicode_and_path_traversal() {
-        // Unicode emoji
         let json = r#"{"type":"hello","v":1,"device_id":"📱phone","token":"abc"}"#;
         assert!(parse_client_message(json).is_err());
 
-        // Path traversal
         let json = r#"{"type":"hello","v":1,"device_id":"../etc/passwd","token":"abc"}"#;
         assert!(parse_client_message(json).is_err());
     }

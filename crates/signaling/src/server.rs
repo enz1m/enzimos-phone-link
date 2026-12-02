@@ -315,12 +315,9 @@ fn encoder_friendly_viewport(client_w: u32, client_h: u32) -> (u32, u32) {
         return (544, 1200);
     }
 
-    // Target the shorter dimension to ~540px (portrait) or ~672px (landscape).
-    // 540x1200 is a good balance: ~7 Mbps at 30fps, ~24% CPU with openh264.
     let is_portrait = client_h > client_w;
     let target_short = if is_portrait { 544u32 } else { 672 };
 
-    // Scale factor to bring the shorter dimension to the target.
     let (short, long) = if is_portrait {
         (client_w, client_h)
     } else {
@@ -330,11 +327,9 @@ fn encoder_friendly_viewport(client_w: u32, client_h: u32) -> (u32, u32) {
     let scaled_short = (short as f64 * scale).round() as u32;
     let scaled_long = (long as f64 * scale).round() as u32;
 
-    // Round both to the nearest multiple of 16.
     let aligned_short = ((scaled_short + 8) / 16) * 16;
     let aligned_long = ((scaled_long + 8) / 16) * 16;
 
-    // Clamp to valid range (240-4096).
     let aligned_short = aligned_short.clamp(240, 4096);
     let aligned_long = aligned_long.clamp(240, 4096);
 
@@ -613,7 +608,6 @@ impl ServerState {
         let (session_events_tx, _) = broadcast::channel(64);
         let sem = Arc::new(Semaphore::new(config.max_connections));
 
-        // Find the WebRTC server binary.
         let webrtc_binary =
             crate::webrtc_bridge::WebRtcBridge::find_binary().unwrap_or_else(|| {
                 eprintln!(
@@ -634,11 +628,9 @@ impl ServerState {
         });
         #[cfg(not(feature = "tls"))]
         let cert_fingerprint: Option<String> = None;
-        // Load pairing tokens from environment and set up persistence.
         let pairing_store = {
             let mut store = crate::pairing::PairingStore::new();
 
-            // Enable device token persistence if a data directory is available.
             if let Some(dir_path) = data_dir.clone() {
                 let _ = std::fs::create_dir_all(&dir_path);
                 let token_file = dir_path.join("device_tokens");
@@ -1101,7 +1093,6 @@ impl ServerState {
 
     /// Broadcast a session event to all connected clients.
     pub fn broadcast_event(&self, event: HostMessage) {
-        // It's OK if no one is listening (returns Err with the value).
         let _ = self.session_events.send(event);
     }
 }
@@ -1168,7 +1159,6 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
         state.config.bind_addr
     );
 
-    // Compute effective GC interval before logging.
     let gc_secs = if state.config.gc_interval_secs > 0 {
         state.config.gc_interval_secs
     } else {
@@ -1204,7 +1194,6 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
 
     let mut shutdown = state.shutdown_tx.subscribe();
 
-    // Session GC runs periodically if a timeout is configured.
     let gc_interval = if state.config.session_timeout_secs > 0 {
         Some(tokio::time::interval(std::time::Duration::from_secs(
             gc_secs,
@@ -1236,7 +1225,6 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
                     tls_acceptor.clone(),
                 );
             }
-            // Session garbage collection timer.
             _ = async {
                 if let Some(ref mut interval) = *gc_interval {
                     interval.tick().await;
@@ -1251,9 +1239,7 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
                     let mut owners = state.session_owners.lock().await;
                     for id in &removed {
                         owners.remove(id);
-                        // Stop the associated WebRTC bridge process (best-effort).
                         let _ = state.webrtc_bridge.stop_stream(id).await;
-                        // Notify clients about the GC.
                         state.broadcast_event(HostMessage::SessionEvent {
                             v: protocol::PROTOCOL_VERSION,
                             session_id: id.clone(),
@@ -1271,7 +1257,6 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
         }
     }
 
-    // Clean up all WebRTC bridge processes before exiting.
     let count = state.webrtc_bridge.active_count().await;
     if count > 0 {
         eprintln!("stopping {count} WebRTC pipeline process(es)...");
@@ -1484,8 +1469,6 @@ where
                             }
                             Ok(ClientMessage::Hello { device_id, token, capabilities, .. }) => {
                                 let video_codecs = capabilities.video_codecs.clone();
-                                // Note: device_id length (max 128) and character set are
-                                // already validated by protocol::parse_client_message().
 
                                 // Authentication priority:
                                 // 1. Static ENZREMOTE_AUTH_TOKEN (exact match)
@@ -1567,7 +1550,6 @@ where
                                 let evict_rx_and_revoked = {
                                     let mut connections = state.connections.lock().await;
                                     if let Some(old) = connections.remove(&device_id) {
-                                        // Signal the old connection to exit.
                                         let _ = old.evict_tx.send(true);
                                         eprintln!(
                                             "signaling: evicting stale connection for device_id={device_id}"
@@ -1595,12 +1577,10 @@ where
                                             video_codecs,
                                         },
                                     );
-                                    // Update peak connections high-water mark.
                                     state.metrics.update_peak(connections.len() as u64);
                                     state.emit_event(serde_json::json!({"event": "device_connected", "device_id": device_id}));
                                     (evict_rx, revoked, outbox_rx)
                                 };
-                                // Accept the connection.
                                 let ack = HostMessage::HelloAck {
                                     v: protocol::PROTOCOL_VERSION,
                                     capabilities: protocol::Capabilities {
@@ -1632,7 +1612,6 @@ where
                                             device_id
                                         );
                                     }
-                                    // Remove the connection registration.
                                     state.connections.lock().await.remove(&device_id);
                                     return Err(SignalingError::ConnectionError(
                                         format!("could not send hello ack: {e}"),
@@ -1694,10 +1673,8 @@ where
     };
 
     drop(admission);
-    // Connection was already registered atomically during hello handling.
     audit::log_authenticate(&device_id, peer);
 
-    // Message loop.
     let msg_counter = Arc::new(AtomicU64::new(0));
     let result = message_loop(
         &state,
@@ -1718,7 +1695,6 @@ where
     );
     let msg_count = msg_counter.load(Ordering::Relaxed);
     let conn_duration = if was_evicted {
-        // Don't touch the connections map — the new connection owns it.
         0
     } else {
         let mut connections = state.connections.lock().await;
@@ -1805,7 +1781,6 @@ where
     // Disconnect if the client keeps flooding for too long.
     let mut consecutive_rate_limit_seconds: u32 = 0;
     const MAX_RATE_LIMIT_SECONDS: u32 = 5;
-    // msg_counter is an AtomicU64 shared with handle_ws for disconnect stats.
     let connection_timeout = if state.config.connection_timeout_secs > 0 {
         Some(std::time::Duration::from_secs(
             state.config.connection_timeout_secs,
@@ -1846,7 +1821,6 @@ where
                 };
                 last_message = tokio::time::Instant::now();
 
-                // Track message count (atomic; read by handle_ws on disconnect).
                 msg_counter.fetch_add(1, Ordering::Relaxed);
                 state.metrics.total_messages.fetch_add(1, Ordering::Relaxed);
 
@@ -1855,7 +1829,6 @@ where
                 let bulk = matches!(&message, Message::Text(text) if is_transfer_piece(text));
                 let now = tokio::time::Instant::now();
                 if now.duration_since(rate_window) >= std::time::Duration::from_secs(1) {
-                    // New window: check if previous window was abusive.
                     if messages_this_second > rate_limit {
                         consecutive_rate_limit_seconds += 1;
                     } else {
@@ -1871,7 +1844,6 @@ where
                     state.metrics.total_rate_limits.fetch_add(1, Ordering::Relaxed);
                     audit::log_rate_limit(device_id);
 
-                    // Disconnect after sustained abuse.
                     if consecutive_rate_limit_seconds >= MAX_RATE_LIMIT_SECONDS {
                         let close_msg = HostMessage::Error {
                             v: protocol::PROTOCOL_VERSION,
@@ -1965,13 +1937,11 @@ where
                     _ => {} // Pong, Frame — ignore.
                 }
             }
-            // File offers and clipboard changes for this device.
             Some(message) = outbox_rx.recv() => {
                 if !send_host_message(sink, &message).await {
                     return Err(SignalingError::ConnectionError("could not send to device".into()));
                 }
             }
-            // Session events broadcast to all clients.
             event = event_rx.recv() => {
                 match event {
                     Ok(event) => {
@@ -2015,7 +1985,6 @@ where
                     }
                 }
             }
-            // This device was unpaired on the host.
             _ = revoked.notified() => {
                 send_host_message(sink, &HostMessage::Unpaired { v: protocol::PROTOCOL_VERSION }).await;
                 let _ = sink.send(Message::Close(Some(CloseFrame {
@@ -2024,7 +1993,6 @@ where
                 }))).await;
                 return Ok(());
             }
-            // A new connection with the same device_id has evicted us.
             result = evict_rx.changed() => {
                 if result.is_ok() && *evict_rx.borrow_and_update() {
                     let _ = sink.send(Message::Close(Some(CloseFrame {
@@ -2044,7 +2012,6 @@ where
                     std::future::pending::<tokio::time::Instant>().await
                 }
             } => {
-                // Check connection idle timeout.
                 if let Some(timeout) = connection_timeout
                     && last_message.elapsed() > timeout
                 {
@@ -2058,7 +2025,6 @@ where
                     }))).await;
                     return Err(SignalingError::IdleTimeout);
                 }
-                // Send a WebSocket ping for keepalive.
                 if let Err(e) = sink.send(Message::Ping(Vec::new().into())).await {
                     return Err(SignalingError::ConnectionError(
                         format!("keepalive ping failed: {e}"),
@@ -2522,7 +2488,6 @@ async fn handle_client_message(
             if state.sessions.negotiation_state(session_id).is_some() {
                 return HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason: "session already exists".into() };
             }
-            // Even pixels for the H.264 encoder.
             let (width, height) = (*width & !1, *height & !1);
             let display = if *view {
                 crate::second_display::VirtualDisplay::view_monitor(output.as_deref(), (width, height)).await
@@ -2777,7 +2742,7 @@ async fn handle_client_message(
             response
         }
         ClientMessage::Hello { .. } => {
-            // Already authenticated; reject duplicate hello.
+            // A second hello cannot replace the authenticated device identity.
             HostMessage::Error {
                 v: protocol::PROTOCOL_VERSION,
                 reason: "already authenticated".into(),
@@ -2794,10 +2759,6 @@ async fn handle_client_message(
         } => {
             audit::log_session_create(device_id, session_id, *width, *height, *scale, *refresh_hz);
             state.emit_event(serde_json::json!({"event": "session_started", "session_id": session_id}));
-            // Check session limit. Note: there's a small TOCTOU window between
-            // this check and the create() call below (another handler could
-            // create a session concurrently). With Tokio cooperative scheduling
-            // and max_sessions typically <=8, this is extremely unlikely.
             if state.config.max_sessions > 0
                 && state.sessions.session_count() >= state.config.max_sessions
             {
@@ -2834,10 +2795,7 @@ async fn handle_client_message(
                         .metrics
                         .total_sessions_created
                         .fetch_add(1, Ordering::Relaxed);
-                    // Touch after successful creation (not before, to avoid
-                    // timestamp leaks for sessions that fail to create).
                     state.sessions.touch(session_id);
-                    // Bind this session to the requesting device.
                     state
                         .session_owners
                         .lock()
@@ -2867,7 +2825,6 @@ async fn handle_client_message(
             sdp,
             ..
         } => {
-            // Verify session ownership.
             let owner = state.session_owners.lock().await.get(session_id).cloned();
             if owner.as_deref() != Some(device_id) {
                 return HostMessage::SessionError {
@@ -2891,7 +2848,6 @@ async fn handle_client_message(
             let negotiation = state.sessions.negotiation_state(session_id);
             match sdp_type {
                 protocol::SdpType::Offer => {
-                    // Server generates offers; client should not send offers.
                     return HostMessage::SessionError {
                         v: protocol::PROTOCOL_VERSION,
                         session_id: session_id.clone(),
@@ -2944,7 +2900,6 @@ async fn handle_client_message(
                 eprintln!("warning: could not forward SDP answer for session {session_id}: {e}");
             }
 
-            // Echo the SDP back as acknowledgment.
             HostMessage::Sdp {
                 v: protocol::PROTOCOL_VERSION,
                 session_id: session_id.clone(),
@@ -2958,7 +2913,6 @@ async fn handle_client_message(
             sdp_m_line_index,
             ..
         } => {
-            // Verify session ownership.
             let owner = state.session_owners.lock().await.get(session_id).cloned();
             if owner.as_deref() != Some(device_id) {
                 return HostMessage::SessionError {
@@ -2995,7 +2949,6 @@ async fn handle_client_message(
                 .session_id(session_id)
                 .emit();
 
-            // Forward ICE candidate to the WebRTC pipeline (best-effort).
             if let Err(e) = state
                 .webrtc_bridge
                 .send_ice(session_id, candidate, *sdp_m_line_index)
@@ -3022,11 +2975,7 @@ async fn handle_client_message(
                 .emit();
             match state.sessions.resume(session_id.clone()).await {
                 Ok((w, h, sc, hz)) => {
-                    // Touch after successful resume (not before, to avoid
-                    // updating the timestamp for sessions that fail to resume,
-                    // which would delay garbage collection).
                     state.sessions.touch(session_id);
-                    // Rebind session ownership to the resuming device.
                     state
                         .session_owners
                         .lock()
@@ -3044,7 +2993,6 @@ async fn handle_client_message(
                     state
                         .sessions
                         .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
-                    // Notify other clients about the ownership transfer.
                     state.broadcast_event(HostMessage::SessionEvent {
                         v: protocol::PROTOCOL_VERSION,
                         session_id: session_id.clone(),
@@ -3077,7 +3025,6 @@ async fn handle_client_message(
             refresh_hz,
             ..
         } => {
-            // Verify session ownership for resize.
             let owner = state.session_owners.lock().await.get(session_id).cloned();
             if owner.as_deref() != Some(device_id) {
                 return HostMessage::SessionError {
@@ -3107,7 +3054,6 @@ async fn handle_client_message(
                 .await
             {
                 Ok((w, h)) => {
-                    // Notify clients about the resize.
                     state.broadcast_event(HostMessage::SessionEvent {
                         v: protocol::PROTOCOL_VERSION,
                         session_id: session_id.clone(),
@@ -3132,7 +3078,6 @@ async fn handle_client_message(
         }
         ClientMessage::SessionStop { session_id, .. } => {
             audit::log_session_stop(device_id, session_id);
-            // Verify session ownership.
             let owner = state.session_owners.lock().await.get(session_id).cloned();
             if owner.as_deref() != Some(device_id) {
                 return HostMessage::SessionError {
@@ -3159,9 +3104,7 @@ async fn handle_client_message(
             }
             match state.sessions.stop(session_id.clone()).await {
                 Ok(()) => {
-                    // Unbind session ownership.
                     state.session_owners.lock().await.remove(session_id);
-                    // Notify other clients about the stop.
                     state.broadcast_event(HostMessage::SessionEvent {
                         v: protocol::PROTOCOL_VERSION,
                         session_id: session_id.clone(),
@@ -3221,7 +3164,6 @@ async fn handle_client_message(
                 };
             }
             state.sessions.touch(session_id);
-            // Transition negotiation state to WaitingForOffer.
             state.sessions.set_negotiation_state(
                 session_id,
                 crate::sessions::NegotiationState::WaitingForOffer,
@@ -3232,7 +3174,6 @@ async fn handle_client_message(
                 .kv("negotiation", "WaitingForOffer")
                 .emit();
 
-            // Launch the WebRTC server process for this session.
             let session_id_for_cb = session_id.clone();
             let desktop_generation = state.sessions.desktop_lease_id(session_id).await;
             let events_tx = state.session_events.clone();
@@ -3241,7 +3182,6 @@ async fn handle_client_message(
                 use enzremote_webrtc_ipc::FromWebRtc;
                 match msg {
                     FromWebRtc::Offer { sdp } => {
-                        // Update negotiation state to OfferSent.
                         state_for_cb.sessions.set_negotiation_state(
                             &session_id_for_cb,
                             crate::sessions::NegotiationState::OfferSent,
@@ -3320,7 +3260,6 @@ async fn handle_client_message(
                 }
             });
 
-            // Compute encoder-friendly dimensions from the session's viewport.
             // H.264 macroblocks are 16x16, so both dimensions should be multiples of 16
             // to avoid encoder padding that causes aspect ratio mismatch on the client.
             let (session_w, session_h) = state
@@ -3382,7 +3321,6 @@ async fn handle_client_message(
                 }
             }
 
-            // Pass capture and input environment variables to the webrtc-server.
             let mut env_vars: Vec<(&str, String)> = Vec::new();
             // Capture mode priority:
             // 1. ENZREMOTE_PIPEWIRE_TARGET — PipeWire/portal DMA-BUF capture
@@ -3394,14 +3332,12 @@ async fn handle_client_message(
             // so we must NOT set GRIM_DISPLAY when portal capture is active.
             let use_portal_capture = std::env::var("ENZREMOTE_PIPEWIRE_TARGET").is_ok();
             if use_portal_capture {
-                // Portal DMA-BUF capture: pass the PipeWire target node.
                 if let Ok(target) = std::env::var("ENZREMOTE_PIPEWIRE_TARGET") {
                     env_vars.push(("ENZREMOTE_PIPEWIRE_TARGET", target));
                 }
                 if let Ok(fd) = std::env::var("ENZREMOTE_PIPEWIRE_FD") {
                     env_vars.push(("ENZREMOTE_PIPEWIRE_FD", fd));
                 }
-                // Still need the Wayland display for input injection.
                 if let Ok(display) = std::env::var("ENZREMOTE_GRIM_DISPLAY")
                     .or_else(|_| std::env::var("WAYLAND_DISPLAY"))
                 {
@@ -3410,7 +3346,6 @@ async fn handle_client_message(
             } else if let Ok(grim_display) = std::env::var("ENZREMOTE_GRIM_DISPLAY")
                 .or_else(|_| std::env::var("WAYLAND_DISPLAY"))
             {
-                // Standard screencopy capture.
                 env_vars.push(("ENZREMOTE_WAYLAND_DISPLAY", grim_display.clone()));
                 env_vars.push(("ENZREMOTE_GRIM_DISPLAY", grim_display));
             }
@@ -3431,7 +3366,6 @@ async fn handle_client_message(
             if settings.video_max_kbps > 0 {
                 env_vars.push(("ENZREMOTE_VIDEO_MAX_KBPS", settings.video_max_kbps.to_string()));
             }
-            // The app's own audio sink, sent to the phone as Opus.
             let audio_id = session_id.clone();
             if let Ok(Some(sink)) = tokio::task::spawn_blocking(move || enzremote_session::audio_sink(&audio_id)).await {
                 env_vars.push(("ENZREMOTE_AUDIO_SINK", sink));
@@ -3447,7 +3381,6 @@ async fn handle_client_message(
             if let Ok(instance) = std::env::var("ENZREMOTE_HYPRLAND_INSTANCE") {
                 env_vars.push(("ENZREMOTE_HYPRLAND_INSTANCE", instance));
             }
-            // Use session-derived dimensions, not static env vars.
             env_vars.push(("ENZREMOTE_VIDEO_WIDTH", capture_w.to_string()));
             env_vars.push(("ENZREMOTE_VIDEO_HEIGHT", capture_h.to_string()));
             if let Ok(helper) = std::env::var("ENZREMOTE_INPUT_WL_HELPER") {
@@ -3478,7 +3411,6 @@ async fn handle_client_message(
                 if (display.width, display.height) != (display.source_width, display.source_height) {
                     env_vars.push(("ENZREMOTE_OUTPUT_SIZE", format!("{}x{}", display.width, display.height)));
                 }
-                // Input arrives over the signaling link (display_input).
                 env_vars.push(("ENZREMOTE_NO_INPUT", "1".into()));
             } else if !state.config.demo_mode {
                 let inspection = match state.sessions.inspect(session_id.clone()).await {
@@ -3601,11 +3533,9 @@ async fn handle_client_message(
                 .kv("negotiation", "Idle")
                 .emit();
             state.sessions.touch(session_id);
-            // Reset negotiation state.
             state
                 .sessions
                 .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
-            // Stop the WebRTC pipeline process (best-effort).
             let _ = state.webrtc_bridge.stop_stream(session_id).await;
             let result = if matches!(message, ClientMessage::StreamPause { .. })
                 && state.sessions.is_desktop(session_id)
@@ -3776,7 +3706,6 @@ mod tests {
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
 
-        // Helper to send and receive.
         async fn send_recv(
             ws: &mut tokio_tungstenite::WebSocketStream<
                 tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
@@ -3792,7 +3721,6 @@ mod tests {
             serde_json::from_str(&text).unwrap()
         }
 
-        // 1. Hello
         let ack = send_recv(
             &mut ws,
             r#"{"type":"hello","v":1,"device_id":"lifecycle","token":"t"}"#,
@@ -3800,7 +3728,6 @@ mod tests {
         .await;
         assert!(matches!(ack, HostMessage::HelloAck { .. }));
 
-        // 2. Session list (empty)
         let list = send_recv(&mut ws, r#"{"type":"session_list","v":1}"#).await;
         match &list {
             HostMessage::SessionListResult { sessions, .. } => {
@@ -3809,7 +3736,6 @@ mod tests {
             other => panic!("expected SessionListResult, got {other:?}"),
         }
 
-        // 3. Application-level ping
         let pong = send_recv(&mut ws, r#"{"type":"ping","v":1,"timestamp_ms":12345}"#).await;
         assert!(matches!(
             pong,
@@ -3819,11 +3745,9 @@ mod tests {
             }
         ));
 
-        // 4. Probe
         let probe = send_recv(&mut ws, r#"{"type":"probe","v":1}"#).await;
         assert!(matches!(probe, HostMessage::ProbeResult { .. }));
 
-        // 5. Duplicate hello (should error)
         let dup = send_recv(
             &mut ws,
             r#"{"type":"hello","v":1,"device_id":"dup","token":"t"}"#,
@@ -3845,7 +3769,6 @@ mod tests {
         };
         let state = ServerState::new(config);
 
-        // Pre-populate a session owned by "phone".
         state.sessions.insert_fake("my-session");
         state
             .session_owners
@@ -3869,7 +3792,6 @@ mod tests {
 
         let url = format!("ws://{addr}");
 
-        // First connection as "phone".
         let (mut ws1, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         ws1.send(Message::Text(
             r#"{"type":"hello","v":1,"device_id":"phone","token":"t"}"#.into(),
@@ -3878,7 +3800,6 @@ mod tests {
         .unwrap();
         let _ = ws1.next().await; // drain HelloAck
 
-        // Second connection with same device_id evicts the first.
         let (mut ws2, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         ws2.send(Message::Text(
             r#"{"type":"hello","v":1,"device_id":"phone","token":"t"}"#.into(),
@@ -3887,11 +3808,8 @@ mod tests {
         .unwrap();
         let _ = ws2.next().await; // drain HelloAck
 
-        // Wait a moment for the eviction to propagate.
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-        // Session should still be owned by "phone" (not released by the
-        // evicted connection's cleanup).
         let owners = state.session_owners.lock().await;
         let owner = owners.get("my-session");
         assert_eq!(
@@ -3925,7 +3843,6 @@ mod tests {
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
 
-        // Authenticate.
         ws.send(Message::Text(
             r#"{"type":"hello","v":1,"device_id":"phone","token":"t"}"#.into(),
         ))
@@ -3983,7 +3900,6 @@ mod tests {
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
 
-        // Authenticate.
         ws.send(Message::Text(
             r#"{"type":"hello","v":1,"device_id":"intruder","token":"t"}"#.into(),
         ))
@@ -3991,7 +3907,6 @@ mod tests {
         .unwrap();
         let _ = ws.next().await; // hello ack
 
-        // Try sending SDP for a session we don't own.
         ws.send(Message::Text(
             r#"{"type":"sdp","v":1,"session_id":"not-my-session","sdp_type":"offer","sdp":"v=0..."}"#.into(),
         ))
@@ -4009,7 +3924,6 @@ mod tests {
             "expected SessionError for non-owner SDP, got {msg:?}"
         );
 
-        // Also try ICE for a session we don't own.
         ws.send(Message::Text(
             r#"{"type":"ice","v":1,"session_id":"not-my-session","candidate":"c:1","sdp_m_line_index":0}"#.into(),
         ))
@@ -4114,7 +4028,6 @@ mod tests {
         else {
             panic!("expected accepted pair_result");
         };
-        // Same connection continues with hello.
         ws.send(Message::Text(
             format!(r#"{{"type":"hello","v":1,"device_id":"phone-a","token":"{token}"}}"#).into(),
         ))
@@ -4131,7 +4044,6 @@ mod tests {
         assert_eq!(ack_id, state.identity().id);
         let _ = ws.close(None).await;
 
-        // The credential is bound to its device ID.
         let (mut other, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         other
             .send(Message::Text(
@@ -4322,7 +4234,6 @@ mod tests {
         };
         let state = ServerState::new(config);
 
-        // Pre-populate a session owned by "device-owner".
         state.sessions.insert_fake("owned-session");
         state
             .session_owners
@@ -4330,7 +4241,6 @@ mod tests {
             .await
             .insert("owned-session".into(), "device-owner".into());
 
-        // A different device should not be able to stop it.
         let msg = ClientMessage::SessionStop {
             v: protocol::PROTOCOL_VERSION,
             session_id: "owned-session".into(),
@@ -4380,7 +4290,6 @@ mod tests {
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
 
-        // Authenticate.
         ws.send(Message::Text(
             r#"{"type":"hello","v":1,"device_id":"idle-test","token":"t"}"#.into(),
         ))
@@ -4392,8 +4301,6 @@ mod tests {
         // The server should close with a CloseCode::Away.
         let _result = tokio::time::timeout(std::time::Duration::from_secs(7), ws.next()).await;
 
-        // We should either get a close frame, a ping, or connection end.
-        // The connection should eventually be closed.
         let server_result = server.await.unwrap();
         assert!(
             server_result.is_err(),
@@ -4529,7 +4436,7 @@ mod tests {
                 // Some WebSocket implementations omit the close frame body.
             }
             Ok(None) => {
-                // Stream ended — server closed the connection.
+                // End of stream also confirms the connection closed.
             }
             _other => {
                 // Any result that indicates the connection was closed is acceptable.
@@ -4558,7 +4465,6 @@ mod tests {
         };
         let state = ServerState::new(config);
 
-        // Pre-populate a session owner.
         state
             .session_owners
             .lock()
@@ -4577,7 +4483,6 @@ mod tests {
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
 
-        // Authenticate as the same device that owns the session.
         ws.send(Message::Text(
             r#"{"type":"hello","v":1,"device_id":"cleanup-device","token":"t"}"#.into(),
         ))
@@ -4585,7 +4490,6 @@ mod tests {
         .unwrap();
         let _ = ws.next().await; // HelloAck
 
-        // Verify the session is still owned.
         assert!(
             state
                 .session_owners
@@ -4594,7 +4498,6 @@ mod tests {
                 .contains_key("test-session")
         );
 
-        // Disconnect.
         let _ = ws.close(None).await;
         let _ = server.await;
 
@@ -4605,7 +4508,6 @@ mod tests {
         let owner = handle_client_message(&state, "cleanup-device", &request).await;
         assert!(matches!(owner, HostMessage::SessionError { reason, .. } if reason == "session not found"));
 
-        // Connection should also be cleaned up.
         assert_eq!(state.connection_count().await, 0);
     }
 
@@ -4617,7 +4519,6 @@ mod tests {
         };
         let state = ServerState::new(config);
 
-        // Pre-populate a session owned by "device-owner".
         state.sessions.insert_fake("stream-session");
         state
             .session_owners
@@ -4625,7 +4526,6 @@ mod tests {
             .await
             .insert("stream-session".into(), "device-owner".into());
 
-        // A different device should not be able to start the stream.
         let msg = ClientMessage::StreamStart {
             v: protocol::PROTOCOL_VERSION,
             session_id: "stream-session".into(),
@@ -4659,7 +4559,6 @@ mod tests {
         };
         let state = ServerState::new(config);
 
-        // Pre-populate a session owned by "device-a".
         state.sessions.insert_fake("resume-session");
         state
             .session_owners
@@ -4676,12 +4575,8 @@ mod tests {
         };
         let _response = handle_client_message(&state, "device-b", &msg).await;
 
-        // Whether resume succeeded or not at sessiond, the ownership should
-        // be rebound to device-b only if resume succeeded. Since it's a fake
-        // session and resume fails, the original owner should be unchanged.
         let owners = state.session_owners.lock().await;
         let owner = owners.get("resume-session");
-        // With a fake session, resume fails so ownership stays with device-a.
         assert_eq!(
             owner.map(|s| s.as_str()),
             Some("device-a"),
@@ -4691,9 +4586,6 @@ mod tests {
 
     #[tokio::test]
     async fn full_negotiation_lifecycle_through_handler() {
-        // Server-offer model lifecycle:
-        // Idle -> StreamStart -> WaitingForOffer -> (server sends offer
-        // via pipeline) -> client sends Answer -> Negotiating -> StreamStop -> Idle
         let config = ServerConfig {
             ping_interval_secs: 0,
             ..Default::default()
@@ -4707,7 +4599,6 @@ mod tests {
             .await
             .insert("neg-lifecycle".into(), "device-a".into());
 
-        // 1. Initial state: Idle.
         assert_eq!(
             state.sessions.negotiation_state("neg-lifecycle"),
             Some(crate::sessions::NegotiationState::Idle)
@@ -4740,14 +4631,12 @@ mod tests {
                 Some(crate::sessions::NegotiationState::Negotiating)
             );
 
-            // 4. StreamStop -> Idle (reset).
             let msg = ClientMessage::StreamStop {
                 v: protocol::PROTOCOL_VERSION,
                 session_id: "neg-lifecycle".into(),
             };
             let _ = handle_client_message(&state, "device-a", &msg).await;
         }
-        // Whether binary is available or not, should end at Idle.
         assert_eq!(
             state.sessions.negotiation_state("neg-lifecycle"),
             Some(crate::sessions::NegotiationState::Idle)
@@ -4767,7 +4656,6 @@ mod tests {
             protocol::PROTOCOL_VERSION
         );
         ws.send(Message::Text(hello.into())).await.unwrap();
-        // Drain HelloAck.
         let resp = ws.next().await.unwrap().unwrap();
         if let Message::Text(t) = &resp {
             let ack: HostMessage = serde_json::from_str(t).unwrap();
@@ -4811,7 +4699,6 @@ mod tests {
             matches!(&response, HostMessage::SessionError { reason, .. } if reason.contains("not the owner")),
             "expected ownership error, got {response:?}"
         );
-        // Negotiation state should be untouched.
         assert_eq!(
             state.sessions.negotiation_state("resize-pres"),
             Some(crate::sessions::NegotiationState::Connected)
@@ -4829,14 +4716,12 @@ mod tests {
         };
         let state = ServerState::new(config);
 
-        // Add a one-time pairing token.
         let otp = "end2end-pair-token";
         {
             let mut pairing = state.pairing.lock().await;
             pairing.add_pairing_token(otp.into());
         }
 
-        // Step 1: Pair via one-time token.
         let device_token = {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -4881,7 +4766,6 @@ mod tests {
             "device token should be 64 hex chars"
         );
 
-        // Step 2: Reconnect using the permanent device token.
         {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -4926,7 +4810,6 @@ mod tests {
             let _ = server.await;
         }
 
-        // Step 3: Static auth token still works.
         {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -4960,7 +4843,6 @@ mod tests {
             let _ = server.await;
         }
 
-        // Step 4: One-time token is consumed.
         {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -5019,12 +4901,8 @@ mod tests {
 
         let mut ws = connect_and_auth(addr, "abusive-client").await;
 
-        // Flood messages for multiple seconds to trigger sustained abuse
-        // disconnect (MAX_RATE_LIMIT_SECONDS = 5, rate_limit = 2).
-        // We need 5+ consecutive seconds with >2 messages each.
         let mut disconnected = false;
         for _second in 0..8 {
-            // Send 5 messages in rapid succession (exceeds limit of 2).
             for _burst in 0..5 {
                 let msg = format!(
                     r#"{{"type":"session_list","v":{}}}"#,
@@ -5034,7 +4912,6 @@ mod tests {
                     disconnected = true;
                     break;
                 }
-                // Drain any response.
                 match tokio::time::timeout(Duration::from_millis(100), ws.next()).await {
                     Ok(Some(Ok(Message::Text(t)))) => {
                         if t.contains("sustained abuse") {
@@ -5052,7 +4929,6 @@ mod tests {
             if disconnected {
                 break;
             }
-            // Wait ~1 second for the rate window to rotate.
             sleep(Duration::from_millis(1050)).await;
         }
 

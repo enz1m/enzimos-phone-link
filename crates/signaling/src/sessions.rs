@@ -82,17 +82,14 @@ impl NegotiationState {
     /// - Any → `Failed(_)` (error at any stage)
     /// - `Failed(_)` → `WaitingForOffer` (retry after failure)
     pub fn can_transition_to(&self, next: &NegotiationState) -> bool {
-        // Reset to Idle is always valid (stream stopped, reconnect, etc.)
         if matches!(next, NegotiationState::Idle) {
             return true;
         }
-        // Failure is always valid from any state.
         if matches!(next, NegotiationState::Failed(_)) {
             return true;
         }
         matches!(
             (self, next),
-            // Normal forward flow
             (NegotiationState::Idle, NegotiationState::WaitingForOffer)
                 | (NegotiationState::WaitingForOffer, NegotiationState::OfferSent)
                 | (NegotiationState::WaitingForOffer, NegotiationState::Negotiating)
@@ -101,8 +98,6 @@ impl NegotiationState {
                 // Connected can arrive from OfferSent if pipeline establishes
                 // connection before client sends SDP answer through signaling
                 | (NegotiationState::OfferSent, NegotiationState::Connected)
-                // Retry after failure (Failed→Idle is already covered by
-                // the early return above; only WaitingForOffer needs explicit listing)
                 | (NegotiationState::Failed(_), NegotiationState::WaitingForOffer)
         )
     }
@@ -343,7 +338,6 @@ impl SessionManager {
                     "session '{session_id}' already exists; use session_resume to reconnect"
                 ));
             }
-            // Insert a placeholder so no concurrent create() can claim this ID.
             sessions.insert(
                 session_id.clone(),
                 SessionMetadata {
@@ -377,7 +371,6 @@ impl SessionManager {
             media: MediaPreferences::default(),
         };
         if let Err(e) = manifest.validate() {
-            // Remove the placeholder on validation failure.
             self.known_sessions
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -400,8 +393,6 @@ impl SessionManager {
         match result {
             Ok(Ok(dims)) => Ok(dims),
             Ok(Err(e)) | Err(e) => {
-                // Process creation failed — remove the placeholder so the ID
-                // can be reused.
                 self.known_sessions
                     .lock()
                     .unwrap_or_else(|err| err.into_inner())
@@ -489,8 +480,6 @@ impl SessionManager {
         .await
         .map_err(|e| format!("resume task panicked: {e}"))??;
 
-        // Register (or refresh) the session in known_sessions so it appears
-        // in list() and is eligible for GC, touch tracking, etc.
         let now = Instant::now();
         let mut sessions = self
             .known_sessions
@@ -742,7 +731,6 @@ impl SessionManager {
                 if now.duration_since(meta.last_activity) <= max_idle {
                     return false;
                 }
-                // Skip sessions with active WebRTC negotiation or media flow.
                 !matches!(
                     meta.negotiation,
                     NegotiationState::OfferSent
@@ -922,22 +910,18 @@ mod tests {
     #[tokio::test]
     async fn gc_skips_connected_sessions() {
         let manager = SessionManager::new();
-        // Insert a stale session that is in Connected state.
         manager.insert_fake_stale("gc-connected", std::time::Duration::from_secs(7200));
         manager.force_negotiation_state("gc-connected", NegotiationState::Connected);
-        // Insert a stale session in Idle state (should be GC'd if possible).
         manager.insert_fake_stale("gc-idle", std::time::Duration::from_secs(7200));
 
         assert_eq!(manager.session_count(), 2);
 
         let removed = manager.gc_stale(std::time::Duration::from_secs(3600)).await;
 
-        // The Connected session should NOT be in the removed list.
         assert!(
             !removed.contains(&"gc-connected".to_string()),
             "Connected sessions should be skipped by GC"
         );
-        // The Connected session should still be tracked.
         assert_eq!(
             manager.negotiation_state("gc-connected"),
             Some(NegotiationState::Connected)

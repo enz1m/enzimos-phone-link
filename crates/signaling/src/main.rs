@@ -181,7 +181,6 @@ fn cleanup_stale_fifos() {
 }
 
 async fn serve() -> ExitCode {
-    // Remove stale FIFO files from previous server instances.
     cleanup_stale_fifos();
 
     let bind_addr: SocketAddr = env_or("ENZREMOTE_SIGNALING_ADDR", ([0, 0, 0, 0], 9470).into());
@@ -273,7 +272,6 @@ async fn serve() -> ExitCode {
     // Sessions do not survive a host restart; drop their audio sinks.
     tokio::task::spawn_blocking(enzremote_session::cleanup_audio_sinks);
 
-    // Advertise via mDNS for LAN discovery.
     let _mdns = if std::env::var("ENZREMOTE_NO_MDNS").is_err() && enzremote_signaling::host_settings::current().discoverable {
         let advertised = discovery::AdvertisedIdentity {
             host_id: state.identity().id.clone(),
@@ -372,7 +370,6 @@ async fn status(addr: &str) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    // Read response.
     match tokio::time::timeout(Duration::from_secs(3), ws.next()).await {
         Ok(Some(Ok(Message::Text(text)))) => {
             match serde_json::from_str::<HostMessage>(&text) {
@@ -391,7 +388,7 @@ async fn status(addr: &str) -> ExitCode {
                         capabilities.resize, capabilities.clipboard, capabilities.audio
                     );
 
-                    // Also send a probe to get server status.
+                    // The status probe is optional once the server confirms the connection.
                     let probe = format!(r#"{{"type":"probe","v":{}}}"#, protocol::PROTOCOL_VERSION);
                     if let Ok(()) = ws.send(Message::Text(probe.into())).await
                         && let Ok(Some(Ok(Message::Text(probe_text)))) =
@@ -439,7 +436,6 @@ async fn status(addr: &str) -> ExitCode {
                             );
                         }
 
-                        // Also list sessions if there are any.
                         if active_sessions > 0 {
                             let list_msg = format!(
                                 r#"{{"type":"session_list","v":{}}}"#,

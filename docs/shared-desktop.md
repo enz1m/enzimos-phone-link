@@ -1,6 +1,6 @@
 # Shared desktop and Android
 
-An explicitly configured shared-desktop fork supports two Android sources:
+A configured shared desktop supports two Android sources.
 
 - **An app:** borrow its existing Wayland window and unsaved state. A protected
   snapshot stays in its desktop slot while the real window uses a mobile-sized
@@ -38,11 +38,9 @@ a replacement nested compositor. The app session owns the loan, not the process.
 `desktop_attach` takes a session ID and optional output name, **not phone
 geometry**. The server selects the named or focused eligible output and reports
 its native dimensions, scale and refresh. Internal `ENZREMOTE-*` loan outputs
-are not eligible. Transformed outputs are currently rejected rather than mapped
-incorrectly. Android currently uses the default output; a monitor picker is not
-implemented. Local output geometry changes or removal end the old desktop stream
-through the source watcher; an explicit later Resume reads the new geometry.
-The host never silently switches outputs or keeps using a stale input canvas.
+are excluded, and transformed outputs are unsupported. Android uses the default
+output. A geometry change or output removal ends the stream, and Resume reads
+the current geometry.
 
 `stream_pause` stops media while retaining a loan for an in-session viewport or
 media-recovery change. Android waits for `stream_stopped` before closing its peer;

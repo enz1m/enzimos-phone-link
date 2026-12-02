@@ -267,10 +267,7 @@ impl ControlMessage {
                 Some(format!("pointer_relative {dx:.6} {dy:.6}"))
             }
             Self::Text { text, .. } => {
-                // Sanitize newlines: the worker protocol is line-delimited, so
-                // \n or \r would split the command and could inject arbitrary
-                // worker commands. Replace them with spaces (the worker types
-                // text character-by-character, so newlines become spaces).
+                // A newline would split this line-delimited worker command.
                 let safe = text.replace('\n', " ").replace('\r', "");
                 Some(format!("text {safe}"))
             }
@@ -291,11 +288,7 @@ impl ControlMessage {
     }
 }
 
-/// Maximum raw message size accepted by [`parse_control_message`].
-///
-/// This limit is enforced *before* JSON parsing to prevent large
-/// allocations from untrusted input. The WebRTC data channel has its
-/// own ~256 KB limit, but this provides defense in depth.
+/// Bound input before JSON parsing to limit allocations from untrusted data.
 const MAX_CONTROL_MESSAGE_SIZE: usize = 128 * 1024; // 128 KB
 
 /// Parse and validate a JSON control message from the WebRTC data channel.
@@ -371,8 +364,6 @@ pub fn parse_control_message(message: &str) -> Result<ControlMessage, String> {
             if text.contains('\0') {
                 return Err("text must not contain NUL bytes".into());
             }
-            // Note: \n and \r are allowed in the JSON protocol (e.g., pasted
-            // multiline text). They are sanitized in to_worker_command().
         }
         ControlMessage::CursorVisibility { v, .. } => {
             if *v != 1 {
@@ -420,9 +411,6 @@ pub fn parse_control_message(message: &str) -> Result<ControlMessage, String> {
             if text.contains('\0') {
                 return Err("clipboard text must not contain NUL bytes".into());
             }
-            // Note: \n and \r are allowed (clipboard content can be multiline).
-            // They would be sanitized in to_worker_command() if/when clipboard
-            // forwarding is wired in.
         }
         ControlMessage::ListWindows { v } => {
             if *v != 1 {
@@ -659,7 +647,7 @@ mod tests {
 
     #[test]
     fn android_float_pointer_coordinates() {
-        // Android ControlMessageSerializer sends x/y as Double.
+        // Android serializes coordinates as doubles.
         let msg =
             parse_control_message(r#"{"type":"pointer","v":1,"x":100.5,"y":200.75,"click":false}"#)
                 .unwrap();
@@ -670,7 +658,6 @@ mod tests {
             }
             _ => panic!("expected Pointer"),
         }
-        // Worker command should truncate to integer.
         assert_eq!(msg.to_worker_command().unwrap(), "pointer 100 200 0");
     }
 
@@ -720,7 +707,6 @@ mod tests {
 
     #[test]
     fn oversized_message_rejected() {
-        // Build a valid-looking JSON that exceeds the size limit.
         let huge_text = "a".repeat(MAX_CONTROL_MESSAGE_SIZE + 1);
         let json = format!(r#"{{"type":"text","v":1,"text":"{huge_text}"}}"#);
         let result = parse_control_message(&json);

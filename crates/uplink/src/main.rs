@@ -1,7 +1,7 @@
 //! enzremote-uplink: receive a phone's video for enzimOS Remote.
 //!
-//!   enzremote-uplink --mode view --title "Pixel 8"    window mirroring the phone
-//!   enzremote-uplink --mode camera --title "Pixel 8"  PipeWire camera for other apps
+//!   enzremote-uplink --mode view --title "Phone"    window mirroring the phone
+//!   enzremote-uplink --mode camera --title "Phone"  PipeWire camera for other apps
 //!
 //! JSON lines on stdin: `{"type":"offer","sdp"}`, `{"type":"ice","candidate","mline"}`,
 //! `{"type":"stop"}`. On stdout: `{"type":"answer","sdp"}`, `{"type":"ice",…}`,
