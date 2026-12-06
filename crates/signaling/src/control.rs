@@ -163,6 +163,7 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
                         "device_name": d.name,
                         "permissions": prefs.permissions,
                         "paired_at": d.paired_at,
+                        "needs_pairing": state.device_needs_pairing(&d),
                         "connected": peer.is_some(),
                         "battery": state.phone_battery(&d.device_id).map(|(level, charging)| json!({"level": level, "charging": charging})),
                         "address": peer.map(|p| p.ip().to_string()),

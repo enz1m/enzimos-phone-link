@@ -57,8 +57,9 @@ A host-displayed QR code (`enzremote-signaling pair`) carries a one-time
 QR payload (`v:2`): `id`, `name`, `host`, `addrs`, `port`, `token`, `tls`, `fp`.
 
 `hello_reject` carries `code:"not_paired"` when the credential is unknown,
-revoked or belongs to another device; clients should offer to pair again rather
-than retrying. Authenticated clients may send `{"type":"unpair","v":1}`; the
+revoked, belongs to another device, or has no verified certificate pin for the
+host's TLS identity; clients should offer to pair again rather than retrying.
+Authenticated clients may send `{"type":"unpair","v":1}`; the
 host revokes the credential and replies `unpaired` before closing. Host-side
 `enzremote-signaling unpair <device-id>` sends `unpaired` to a connected phone.
 

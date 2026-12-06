@@ -51,6 +51,8 @@ pub struct DeviceRecord {
     pub name: String,
     /// Unix seconds when the device was paired (0 if unknown/legacy).
     pub paired_at: u64,
+    /// Host TLS certificate SHA-256 fingerprint pinned during pairing, if any.
+    pub cert_fingerprint: Option<String>,
 }
 
 /// Manages one-time pairing tokens and permanent device tokens.
@@ -87,6 +89,14 @@ fn token_key(token: &str) -> String {
 
 fn valid_field(value: &str) -> bool {
     !value.is_empty() && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn normalize_fingerprint(value: &str) -> Option<String> {
+    if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(value.to_ascii_lowercase())
+    } else {
+        None
+    }
 }
 
 /// Percent-encode a display name so it fits one whitespace-free field.
@@ -205,6 +215,20 @@ impl PairingStore {
                 }
                 let name = fields.next().map(decode_name).unwrap_or_default();
                 let paired_at = fields.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                let cert_fingerprint = match fields.next() {
+                    None | Some("-") => None,
+                    Some(raw) => match normalize_fingerprint(raw) {
+                        Some(fp) => Some(fp),
+                        None => {
+                            eprintln!("pairing: skipping invalid entry in {}", path.display());
+                            continue;
+                        }
+                    },
+                };
+                if fields.next().is_some() {
+                    eprintln!("pairing: skipping invalid entry in {}", path.display());
+                    continue;
+                }
                 let key = if token.starts_with("sha256:") {
                     token.to_string()
                 } else {
@@ -217,6 +241,7 @@ impl PairingStore {
                         device_id: device_id.to_string(),
                         name,
                         paired_at,
+                        cert_fingerprint,
                     },
                 );
             }
@@ -329,6 +354,18 @@ impl PairingStore {
         device_id: String,
         name: String,
     ) -> Result<(), String> {
+        self.register_device_with_pin(device_token, device_id, name, None)
+    }
+
+    /// Register a permanent token with the host TLS certificate pin established
+    /// during pairing, replacing any older credential for the same device ID.
+    pub fn register_device_with_pin(
+        &mut self,
+        device_token: String,
+        device_id: String,
+        name: String,
+        cert_fingerprint: Option<String>,
+    ) -> Result<(), String> {
         // Reject device_id with whitespace or control characters to prevent
         // persistence file injection.
         if device_id.is_empty() {
@@ -343,6 +380,13 @@ impl PairingStore {
         if !valid_field(&device_token) {
             return Err("device_token contains invalid characters".into());
         }
+        let cert_fingerprint = match cert_fingerprint {
+            Some(fp) => Some(
+                normalize_fingerprint(&fp)
+                    .ok_or_else(|| "cert_fingerprint must be 64 hex characters".to_string())?,
+            ),
+            None => None,
+        };
         let key = token_key(&device_token);
         let replacing = self.device_tokens.contains_key(&key)
             || self
@@ -364,6 +408,7 @@ impl PairingStore {
                 device_id,
                 name: sanitize_device_name(&name),
                 paired_at: unix_now(),
+                cert_fingerprint,
             },
         );
         self.persist_records(&next)?;
@@ -429,14 +474,15 @@ impl PairingStore {
             return Ok(());
         };
         let mut content = String::from(
-            "# enzremote paired devices\n# format: sha256:<token digest> <device_id> <name> <paired_at>\n",
+            "# enzremote paired devices\n# format: sha256:<token digest> <device_id> <name> <paired_at> <cert_fingerprint>\n",
         );
         for (key, device) in records {
             content.push_str(&format!(
-                "{key} {} {} {}\n",
+                "{key} {} {} {} {}\n",
                 device.device_id,
                 encode_name(&device.name),
-                device.paired_at
+                device.paired_at,
+                device.cert_fingerprint.as_deref().unwrap_or("-")
             ));
         }
         write_private_file(path, content.as_bytes()).map_err(|error| format!("failed to persist device tokens: {error}"))
@@ -697,5 +743,61 @@ mod tests {
         let _ = std::fs::remove_file(&link_path);
         let _ = std::fs::remove_file(&real_path);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn persistence_preserves_certificate_pins_and_marks_legacy_unpinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("device_tokens");
+        let pin = "0123456789abcdef".repeat(4);
+        let seed = format!(
+            "# seed\n\
+             legacy-plain-token legacy-phone\n\
+             {} four-field-phone Phone%20Four 1700000000\n\
+             {} loopback-phone Loopback%20Phone 1700000001 -\n\
+             {} pinned-phone Pinned%20Phone 1700000002 {}\n",
+            token_key("four-field-token"),
+            token_key("loopback-token"),
+            token_key("pinned-token"),
+            pin.to_ascii_uppercase(),
+        );
+        write_private_file(&path, seed.as_bytes()).unwrap();
+
+        let mut store = PairingStore::new().with_persistence(path.clone());
+        assert_eq!(store.device_for_token("legacy-plain-token").unwrap().cert_fingerprint, None);
+        assert_eq!(store.device_for_token("four-field-token").unwrap().cert_fingerprint, None);
+        assert_eq!(store.device_for_token("loopback-token").unwrap().cert_fingerprint, None);
+        assert_eq!(
+            store.device_for_token("pinned-token").unwrap().cert_fingerprint.as_deref(),
+            Some(pin.as_str())
+        );
+
+        assert!(
+            store
+                .register_device_with_pin(
+                    "bad-pin-token".into(),
+                    "bad-pin-phone".into(),
+                    "Bad".into(),
+                    Some("not-a-sha256".into()),
+                )
+                .is_err()
+        );
+
+        let fresh_pin = "fedcba9876543210".repeat(4);
+        store
+            .register_device_with_pin(
+                "fresh-token".into(),
+                "fresh-phone".into(),
+                "Fresh".into(),
+                Some(fresh_pin.clone()),
+            )
+            .unwrap();
+
+        let reloaded = PairingStore::new().with_persistence(path);
+        assert_eq!(
+            reloaded.device_for_token("fresh-token").unwrap().cert_fingerprint.as_deref(),
+            Some(fresh_pin.as_str())
+        );
+        assert_eq!(reloaded.device_for_token("legacy-plain-token").unwrap().cert_fingerprint, None);
     }
 }

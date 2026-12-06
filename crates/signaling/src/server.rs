@@ -708,6 +708,14 @@ impl ServerState {
         self.cert_fingerprint.as_deref()
     }
 
+    /// Whether a paired device record lacks a valid pin for this host's TLS identity.
+    pub fn device_needs_pairing(&self, record: &crate::pairing::DeviceRecord) -> bool {
+        match self.cert_fingerprint.as_deref() {
+            Some(host_fp) => record.cert_fingerprint.as_deref() != Some(host_fp),
+            None => false,
+        }
+    }
+
     /// Pending interactive pairing approvals.
     pub fn approvals(&self) -> &Arc<crate::approval::Approvals> {
         &self.approvals
@@ -1484,12 +1492,22 @@ where
 
                                 if auth_required && !token_matches_auth {
                                     let mut pairing = state.pairing.lock().await;
-                                    let pairing_result = pairing.consume_pairing_token(&token);
-                                    let reject_reason = match pairing_result {
+                                    let host_fp = state.cert_fingerprint.as_deref();
+                                    // Legacy hello OTP pairing cannot verify a TLS certificate pin.
+                                    let pairing_result = if host_fp.is_some() {
+                                        Ok(None)
+                                    } else {
+                                        pairing.consume_pairing_token(&token)
+                                    };
+                                    let reject_outcome: Option<(&'static str, &'static str, Option<&'static str>)> = match pairing_result {
                                         Ok(Some(new_device_token)) => {
                                             match pairing.register_device(new_device_token.clone(), device_id.clone(), String::new()) {
                                                 Ok(()) => { device_token_for_ack = Some(new_device_token); None }
-                                                Err(_) => Some("could not save pairing; check the computer storage and retry"),
+                                                Err(_) => Some((
+                                                    "save_failed",
+                                                    "could not save pairing; check the computer storage and retry",
+                                                    Some("not_paired"),
+                                                )),
                                             }
                                         }
                                         Err(e) => {
@@ -1508,23 +1526,53 @@ where
                                             ));
                                         }
                                         Ok(None) => match pairing.device_for_token(&token) {
-                                            Some(record) if record.device_id == device_id => None,
-                                            Some(_) => Some("credential belongs to another device"),
-                                            None => Some("invalid authentication token: this phone is not paired with this computer"),
+                                            Some(record) if record.device_id != device_id => Some((
+                                                "wrong_device",
+                                                "credential belongs to another device",
+                                                Some("not_paired"),
+                                            )),
+                                            Some(record) => match (host_fp, record.cert_fingerprint.as_deref()) {
+                                                (Some(_), None) => Some((
+                                                    "unpinned_pairing",
+                                                    "this pairing has no verified certificate pin; pair this phone again",
+                                                    Some("not_paired"),
+                                                )),
+                                                (Some(expected), Some(recorded)) if recorded != expected => Some((
+                                                    "pin_mismatch",
+                                                    "this computer's security identity changed; pair this phone again",
+                                                    Some("not_paired"),
+                                                )),
+                                                (Some(_), Some(_)) if !tls => Some((
+                                                    "plaintext_hello",
+                                                    "plaintext connection refused; use TLS",
+                                                    None,
+                                                )),
+                                                (None, None) if !peer.ip().is_loopback() => Some((
+                                                    "unpinned_pairing",
+                                                    "this pairing has no verified certificate pin; pair this phone again",
+                                                    Some("not_paired"),
+                                                )),
+                                                _ => None,
+                                            },
+                                            None => Some((
+                                                "invalid_token",
+                                                "invalid authentication token: this phone is not paired with this computer",
+                                                Some("not_paired"),
+                                            )),
                                         },
                                     };
                                     drop(pairing);
-                                    if let Some(reason) = reject_reason {
+                                    if let Some((audit_cause, reason, code)) = reject_outcome {
                                         let reject = HostMessage::HelloReject {
                                             v: protocol::PROTOCOL_VERSION,
                                             reason: reason.into(),
-                                            code: Some("not_paired".into()),
+                                            code: code.map(str::to_string),
                                         };
                                         let json = serde_json::to_string(&reject)
                                             .map_err(|e| SignalingError::Serialization(e.to_string()))?;
                                         let _ = sink.send(Message::Text(json.into())).await;
                                         state.metrics.total_auth_failures.fetch_add(1, Ordering::Relaxed);
-                                        audit::log_auth_reject(&device_id, peer, "invalid_token");
+                                        audit::log_auth_reject(&device_id, peer, audit_cause);
                                         return Err(SignalingError::AuthenticationFailed(
                                             format!("rejected device_id: {device_id}"),
                                         ));
@@ -2097,6 +2145,14 @@ where
         reason: Some(reason.into()),
     };
 
+    if state.cert_fingerprint.is_some() && !tls {
+        send_host_message(sink, &refuse("pairing requires a secure TLS connection")).await;
+        audit::log_auth_reject(device_id, peer, "plaintext_pairing");
+        return Err(SignalingError::AuthenticationFailed(
+            "plaintext pairing refused when TLS is enabled".into(),
+        ));
+    }
+
     // QR flow: a valid host-issued one-time token approves immediately.
     let approved_by_token = match pairing_token {
         Some(token) => match state.pairing.lock().await.consume_pairing_token(token) {
@@ -2243,9 +2299,17 @@ where
         let token = pairing
             .issue_device_token()
             .map_err(SignalingError::AuthenticationFailed)?;
-        if let Err(e) =
-            pairing.register_device(token.clone(), device_id.to_string(), device_name.clone())
-        {
+        let cert_pin = if tls {
+            state.cert_fingerprint.clone()
+        } else {
+            None
+        };
+        if let Err(e) = pairing.register_device_with_pin(
+            token.clone(),
+            device_id.to_string(),
+            device_name.clone(),
+            cert_pin,
+        ) {
             drop(pairing);
             send_host_message(sink, &refuse(&e)).await;
             return Err(SignalingError::AuthenticationFailed(e));
@@ -5286,5 +5350,301 @@ sock.close()
         assert!(!log_contents.contains("\"type\": \"ice\""));
 
         crate::host_settings::forget_device(device_id);
+    }
+
+    async fn open_duplex_ws(
+        state: Arc<ServerState>,
+        peer: SocketAddr,
+        tls: bool,
+    ) -> (
+        tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+        tokio::task::JoinHandle<Result<(), SignalingError>>,
+    ) {
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(async move {
+            handle_stream(state, server_io, peer, tls, Handshake::new(None)).await
+        });
+        let url = if tls {
+            "wss://localhost/v1"
+        } else {
+            "ws://localhost/v1"
+        };
+        let (ws, _) = tokio_tungstenite::client_async(url, client_io).await.unwrap();
+        (ws, server)
+    }
+
+    async fn recv_duplex_host(
+        ws: &mut tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+    ) -> HostMessage {
+        loop {
+            match ws.next().await.unwrap().unwrap() {
+                Message::Text(t) => return serde_json::from_str(&t).unwrap(),
+                Message::Ping(_) | Message::Pong(_) => continue,
+                other => panic!("expected text, got {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(feature = "tls")]
+    #[tokio::test]
+    async fn unpinned_and_replayed_null_pin_tokens_are_rejected_with_not_paired() {
+        let dir = tempfile::tempdir().unwrap();
+        let tls_cfg = crate::tls::ensure_self_signed(dir.path(), "test-host").unwrap();
+        let state = ServerState::new(ServerConfig {
+            ping_interval_secs: 0,
+            require_pairing: true,
+            tls: Some(tls_cfg),
+            ..Default::default()
+        });
+        let host_fp = state.cert_fingerprint().expect("TLS fingerprint").to_string();
+
+        {
+            let mut pairing = state.pairing.lock().await;
+            pairing
+                .register_device(
+                    "captured-legacy-token".into(),
+                    "victim-phone".into(),
+                    "Legacy Phone".into(),
+                )
+                .unwrap();
+            pairing
+                .register_device_with_pin(
+                    "rotated-cert-token".into(),
+                    "rotated-phone".into(),
+                    "Rotated Phone".into(),
+                    Some("a".repeat(64)),
+                )
+                .unwrap();
+            pairing
+                .register_device_with_pin(
+                    "pinned-token".into(),
+                    "pinned-phone".into(),
+                    "Pinned Phone".into(),
+                    Some(host_fp.clone()),
+                )
+                .unwrap();
+            pairing.add_pairing_token("legacy-otp-token".into());
+        }
+
+        let devices = state.paired_devices().await;
+        for (record, _) in &devices {
+            let expected_needs = record.device_id != "pinned-phone";
+            assert_eq!(state.device_needs_pairing(record), expected_needs);
+        }
+
+        // Replaying a captured null-pin token fails from both LAN and loopback.
+        for peer in ["192.0.2.10:50000", "127.0.0.1:50000"] {
+            let (mut ws, server) = open_duplex_ws(Arc::clone(&state), peer.parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                r#"{"type":"hello","v":1,"device_id":"victim-phone","token":"captured-legacy-token"}"#.into(),
+            ))
+            .await
+            .unwrap();
+            let HostMessage::HelloReject { code, reason, .. } = recv_duplex_host(&mut ws).await else {
+                panic!("expected HelloReject for captured null-pin token from {peer}");
+            };
+            assert_eq!(code.as_deref(), Some("not_paired"));
+            assert!(reason.contains("pair this phone again"), "unexpected reason: {reason}");
+            assert!(server.await.unwrap().is_err());
+        }
+        assert_eq!(state.connection_count().await, 0);
+
+        // Mismatched certificate pin also requires re-pairing.
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "192.0.2.11:50001".parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                r#"{"type":"hello","v":1,"device_id":"rotated-phone","token":"rotated-cert-token"}"#.into(),
+            ))
+            .await
+            .unwrap();
+            let HostMessage::HelloReject { code, .. } = recv_duplex_host(&mut ws).await else {
+                panic!("expected HelloReject for mismatched pin");
+            };
+            assert_eq!(code.as_deref(), Some("not_paired"));
+            assert!(server.await.unwrap().is_err());
+        }
+
+        // Legacy hello OTP pairing is refused on a TLS host.
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "192.0.2.12:50002".parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                r#"{"type":"hello","v":1,"device_id":"otp-phone","token":"legacy-otp-token"}"#.into(),
+            ))
+            .await
+            .unwrap();
+            let HostMessage::HelloReject { code, .. } = recv_duplex_host(&mut ws).await else {
+                panic!("expected HelloReject for legacy hello OTP on TLS host");
+            };
+            assert_eq!(code.as_deref(), Some("not_paired"));
+            assert!(server.await.unwrap().is_err());
+        }
+
+        // Already-pinned pairing over TLS is unaffected, while plaintext is refused.
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "127.0.0.1:50003".parse().unwrap(), false).await;
+            ws.send(Message::Text(
+                r#"{"type":"hello","v":1,"device_id":"pinned-phone","token":"pinned-token"}"#.into(),
+            ))
+            .await
+            .unwrap();
+            let HostMessage::HelloReject { code, .. } = recv_duplex_host(&mut ws).await else {
+                panic!("expected HelloReject for plaintext hello on TLS host");
+            };
+            assert_eq!(code, None);
+            assert!(server.await.unwrap().is_err());
+        }
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "192.0.2.13:50004".parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                r#"{"type":"hello","v":1,"device_id":"pinned-phone","token":"pinned-token"}"#.into(),
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(recv_duplex_host(&mut ws).await, HostMessage::HelloAck { .. }));
+            let _ = ws.close(None).await;
+            let _ = server.await;
+        }
+    }
+
+    #[cfg(feature = "tls")]
+    #[tokio::test]
+    async fn loopback_pairing_requires_tls_and_records_pin_for_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let tls_cfg = crate::tls::ensure_self_signed(dir.path(), "test-host").unwrap();
+        let state = ServerState::new(ServerConfig {
+            ping_interval_secs: 0,
+            require_pairing: true,
+            tls: Some(tls_cfg),
+            ..Default::default()
+        });
+        let host_fp = state.cert_fingerprint().expect("TLS fingerprint").to_string();
+
+        state
+            .pairing
+            .lock()
+            .await
+            .register_device("stale-null-pin".into(), "phone-re-pair".into(), "Old".into())
+            .unwrap();
+
+        let (qr_token, _) = state.mint_pairing_token().await.unwrap();
+
+        // Plaintext loopback pairing is refused on a TLS host and does not consume the QR token.
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "127.0.0.1:51000".parse().unwrap(), false).await;
+            ws.send(Message::Text(
+                format!(
+                    r#"{{"type":"pair_request","v":1,"device_id":"phone-re-pair","device_name":"Phone","client_nonce":"00112233445566778899aabbccddeeff","pairing_token":"{qr_token}"}}"#
+                )
+                .into(),
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(
+                recv_duplex_host(&mut ws).await,
+                HostMessage::PairResult { accepted: false, device_token: None, .. }
+            ));
+            assert!(server.await.unwrap().is_err());
+        }
+
+        // Pairing over TLS succeeds, records the host fingerprint, and rotates the old credential.
+        let fresh_token = {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "127.0.0.1:51001".parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                format!(
+                    r#"{{"type":"pair_request","v":1,"device_id":"phone-re-pair","device_name":"Phone","client_nonce":"00112233445566778899aabbccddeeff","pairing_token":"{qr_token}"}}"#
+                )
+                .into(),
+            ))
+            .await
+            .unwrap();
+            let HostMessage::PairResult {
+                accepted: true,
+                device_token: Some(token),
+                ..
+            } = recv_duplex_host(&mut ws).await
+            else {
+                panic!("expected accepted PairResult over TLS");
+            };
+            ws.send(Message::Text(
+                format!(r#"{{"type":"hello","v":1,"device_id":"phone-re-pair","token":"{token}"}}"#)
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(recv_duplex_host(&mut ws).await, HostMessage::HelloAck { .. }));
+            let _ = ws.close(None).await;
+            let _ = server.await;
+            token
+        };
+
+        {
+            let pairing = state.pairing.lock().await;
+            assert!(pairing.device_for_token("stale-null-pin").is_none());
+            assert_eq!(
+                pairing
+                    .device_for_token(&fresh_token)
+                    .and_then(|d| d.cert_fingerprint.as_deref()),
+                Some(host_fp.as_str())
+            );
+        }
+
+        // Replaying the old captured token fails; the freshly pinned token connects over LAN TLS.
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "192.0.2.15:51002".parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                r#"{"type":"hello","v":1,"device_id":"phone-re-pair","token":"stale-null-pin"}"#.into(),
+            ))
+            .await
+            .unwrap();
+            let HostMessage::HelloReject { code, .. } = recv_duplex_host(&mut ws).await else {
+                panic!("expected HelloReject for rotated token");
+            };
+            assert_eq!(code.as_deref(), Some("not_paired"));
+            assert!(server.await.unwrap().is_err());
+        }
+        {
+            let (mut ws, server) =
+                open_duplex_ws(Arc::clone(&state), "192.0.2.15:51003".parse().unwrap(), true).await;
+            ws.send(Message::Text(
+                format!(r#"{{"type":"hello","v":1,"device_id":"phone-re-pair","token":"{fresh_token}"}}"#)
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(recv_duplex_host(&mut ws).await, HostMessage::HelloAck { .. }));
+            let _ = ws.close(None).await;
+            let _ = server.await;
+        }
+    }
+
+    #[tokio::test]
+    async fn non_tls_loopback_unpinned_token_rejected_from_lan() {
+        let state = ServerState::new(pairing_config());
+        state
+            .pairing
+            .lock()
+            .await
+            .register_device("loopback-plain-token".into(), "loopback-phone".into(), "Dev".into())
+            .unwrap();
+
+        let (mut ws, server) =
+            open_duplex_ws(Arc::clone(&state), "192.0.2.20:52000".parse().unwrap(), false).await;
+        ws.send(Message::Text(
+            r#"{"type":"hello","v":1,"device_id":"loopback-phone","token":"loopback-plain-token"}"#.into(),
+        ))
+        .await
+        .unwrap();
+        let HostMessage::HelloReject { code, .. } = recv_duplex_host(&mut ws).await else {
+            panic!("expected HelloReject when replaying unpinned loopback token from LAN");
+        };
+        assert_eq!(code.as_deref(), Some("not_paired"));
+        assert!(server.await.unwrap().is_err());
     }
 }

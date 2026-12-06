@@ -733,6 +733,8 @@ async fn devices() -> ExitCode {
                 format!(", battery {level}%{}", if d["battery"]["charging"].as_bool() == Some(true) { " (charging)" } else { "" })
             });
             format!("connected from {}{}", d["address"].as_str().unwrap_or("?"), battery.unwrap_or_default())
+        } else if d["needs_pairing"].as_bool() == Some(true) {
+            "needs pairing".into()
         } else {
             "offline".into()
         };
