@@ -970,6 +970,7 @@ impl ServerState {
         let owned: Vec<_> = self.session_owners.lock().await.iter().filter(|(_, owner)| owner.as_str() == device_id).map(|(id, _)| id.clone()).collect();
         for id in owned {
             let _ = self.webrtc_bridge.stop_stream(&id).await;
+            self.sessions.set_negotiation_state(&id, crate::sessions::NegotiationState::Idle);
             if self.sessions.is_desktop(&id) { let _ = self.sessions.stop_stream_only(id.clone()).await; }
             self.send_to_device(device_id, HostMessage::StreamStopped { v: protocol::PROTOCOL_VERSION, session_id: id, reason: Some("Phone access changed".into()) }).await;
         }
@@ -2335,7 +2336,12 @@ fn required_feature(message: &ClientMessage) -> Option<crate::host_settings::Fea
             Some(Feature::RemoteControl)
         }
         ClientMessage::UplinkStart { .. } => Some(Feature::PhoneVideo),
-        ClientMessage::AppLaunch { .. } | ClientMessage::SessionRequest { .. } | ClientMessage::StreamStart { .. } | ClientMessage::SessionResume { .. } => Some(Feature::AppStreaming),
+        ClientMessage::AppLaunch { .. }
+        | ClientMessage::SessionRequest { .. }
+        | ClientMessage::StreamStart { .. }
+        | ClientMessage::SessionResume { .. }
+        | ClientMessage::Sdp { .. }
+        | ClientMessage::Ice { .. } => Some(Feature::AppStreaming),
         _ => None,
     }
 }
@@ -2368,7 +2374,8 @@ async fn handle_client_message(
             }
             ClientMessage::SecondDisplayStart { session_id, .. } | ClientMessage::DisplayInput { session_id, .. }
             | ClientMessage::AppLaunch { session_id, .. } | ClientMessage::SessionRequest { session_id, .. }
-            | ClientMessage::StreamStart { session_id, .. } | ClientMessage::SessionResume { session_id, .. } => HostMessage::SessionError {
+            | ClientMessage::StreamStart { session_id, .. } | ClientMessage::SessionResume { session_id, .. }
+            | ClientMessage::Sdp { session_id, .. } | ClientMessage::Ice { session_id, .. } => HostMessage::SessionError {
                 v: protocol::PROTOCOL_VERSION,
                 session_id: session_id.clone(),
                 reason: "streaming or remote control is turned off on this computer".into(),
@@ -3200,6 +3207,7 @@ async fn handle_client_message(
                 .emit();
 
             let session_id_for_cb = session_id.clone();
+            let device_id_for_cb = device_id.to_owned();
             let desktop_generation = state.sessions.desktop_lease_id(session_id).await;
             let events_tx = state.session_events.clone();
             let state_for_cb = Arc::clone(state);
@@ -3207,6 +3215,12 @@ async fn handle_client_message(
                 use enzremote_webrtc_ipc::FromWebRtc;
                 match msg {
                     FromWebRtc::Offer { sdp } => {
+                        if !crate::host_settings::allowed(
+                            &device_id_for_cb,
+                            crate::host_settings::Feature::AppStreaming,
+                        ) {
+                            return;
+                        }
                         state_for_cb.sessions.set_negotiation_state(
                             &session_id_for_cb,
                             crate::sessions::NegotiationState::OfferSent,
@@ -3222,6 +3236,12 @@ async fn handle_client_message(
                         candidate,
                         sdp_m_line_index,
                     } => {
+                        if !crate::host_settings::allowed(
+                            &device_id_for_cb,
+                            crate::host_settings::Feature::AppStreaming,
+                        ) {
+                            return;
+                        }
                         let _ = events_tx.send(HostMessage::Ice {
                             v: protocol::PROTOCOL_VERSION,
                             session_id: session_id_for_cb.clone(),
@@ -3505,6 +3525,33 @@ async fn handle_client_message(
                     };
                 }
             }
+            let still_authorized = || {
+                crate::host_settings::allowed(
+                    device_id,
+                    crate::host_settings::Feature::AppStreaming,
+                )
+            };
+            if !still_authorized()
+                || state.session_owners.lock().await.get(session_id).map(String::as_str)
+                    != Some(device_id)
+            {
+                if !state.webrtc_bridge.has_stream(session_id).await
+                    && state.session_owners.lock().await.get(session_id).map(String::as_str)
+                        == Some(device_id)
+                {
+                    state
+                        .sessions
+                        .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
+                    if state.sessions.is_desktop(session_id) {
+                        let _ = state.sessions.stop_stream_only(session_id.clone()).await;
+                    }
+                }
+                return HostMessage::SessionError {
+                    v: protocol::PROTOCOL_VERSION,
+                    session_id: session_id.clone(),
+                    reason: "streaming or remote control is turned off on this computer".into(),
+                };
+            }
             let env_refs: Vec<(&str, &str)> =
                 env_vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
             if let Err(reason) = state
@@ -3512,14 +3559,17 @@ async fn handle_client_message(
                 .start_stream_with_env(session_id, callback, &env_refs)
                 .await
             {
-                // Reset negotiation state so the client can retry. Without
-                // this, the session is stuck in WaitingForOffer with no
-                // pipeline to generate an offer.
-                state
-                    .sessions
-                    .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
-                if state.sessions.is_desktop(session_id) {
-                    let _ = state.sessions.stop_stream_only(session_id.clone()).await;
+                // Preserve state if another owner or newer stream already replaced this launch.
+                if !state.webrtc_bridge.has_stream(session_id).await
+                    && state.session_owners.lock().await.get(session_id).map(String::as_str)
+                        == Some(device_id)
+                {
+                    state
+                        .sessions
+                        .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
+                    if state.sessions.is_desktop(session_id) {
+                        let _ = state.sessions.stop_stream_only(session_id.clone()).await;
+                    }
                 }
                 eprintln!(
                     "warning: WebRTC pipeline launch failed for session {session_id}: {reason}"
@@ -3528,6 +3578,27 @@ async fn handle_client_message(
                     v: protocol::PROTOCOL_VERSION,
                     session_id: session_id.clone(),
                     reason: format!("stream launch failed: {reason}"),
+                };
+            }
+            if !still_authorized()
+                || state.session_owners.lock().await.get(session_id).map(String::as_str)
+                    != Some(device_id)
+            {
+                if state.session_owners.lock().await.get(session_id).map(String::as_str)
+                    == Some(device_id)
+                {
+                    let _ = state.webrtc_bridge.stop_stream(session_id).await;
+                    state
+                        .sessions
+                        .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
+                    if state.sessions.is_desktop(session_id) {
+                        let _ = state.sessions.stop_stream_only(session_id.clone()).await;
+                    }
+                }
+                return HostMessage::SessionError {
+                    v: protocol::PROTOCOL_VERSION,
+                    session_id: session_id.clone(),
+                    reason: "streaming or remote control is turned off on this computer".into(),
                 };
             }
 
@@ -5041,6 +5112,179 @@ mod tests {
             ),
             "desktop view should still require remote_control, got: {response:?}"
         );
+        crate::host_settings::forget_device(device_id);
+    }
+
+    #[tokio::test]
+    async fn revocation_cancels_starting_stream_and_blocks_negotiation() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Duration;
+        use tokio::time::sleep;
+
+        let fixture = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = fixture.path();
+        let log_path = dir.join("worker.jsonl");
+        let worker_script = dir.join("delayed-worker.py");
+        std::fs::write(
+            &worker_script,
+            format!(
+                r#"#!/usr/bin/env python3
+import json, os, socket, sys, time
+
+socket_path = sys.argv[1]
+log_path = {log:?}
+def log(event):
+    with open(log_path, "a") as out:
+        out.write(json.dumps(event) + "\n")
+
+log({{"event": "spawned"}})
+time.sleep(5)
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.bind(socket_path)
+sock.listen(1)
+print(f"READY {{socket_path}}", flush=True)
+log({{"event": "ready"}})
+conn, _ = sock.accept()
+stream = conn.makefile("rw", buffering=1)
+stream.write(json.dumps({{"type": "offer", "sdp": "v=0\r\no=mock\r\n"}}) + "\n")
+stream.flush()
+log({{"event": "offer_sent"}})
+for line in stream:
+    msg = json.loads(line)
+    log({{"event": "ipc", "type": msg.get("type")}})
+    if msg.get("type") == "shutdown":
+        break
+stream.close()
+conn.close()
+sock.close()
+"#,
+                log = log_path.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&worker_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let wrapper = dir.join("enzremote-webrtc-server");
+        std::fs::write(
+            &wrapper,
+            format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", worker_script.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let device_id = "device-starting-revoked";
+        let session_id = "session-starting-revoked";
+        crate::host_settings::update_device(
+            device_id,
+            None,
+            Some(&serde_json::json!({"app_streaming": true})),
+        )
+        .unwrap();
+
+        let mut state = ServerState::new(ServerConfig {
+            demo_mode: true,
+            ..Default::default()
+        });
+        Arc::get_mut(&mut state).unwrap().webrtc_bridge =
+            crate::webrtc_bridge::WebRtcBridge::new(wrapper, dir.to_owned());
+
+        let mut events = state.session_events.subscribe();
+        state.sessions.insert_fake(session_id);
+        state.sessions.set_device_id(session_id, device_id);
+        state
+            .session_owners
+            .lock()
+            .await
+            .insert(session_id.into(), device_id.into());
+
+        let request = ClientMessage::StreamStart {
+            v: protocol::PROTOCOL_VERSION,
+            session_id: session_id.into(),
+        };
+        let launch_state = state.clone();
+        let launch = tokio::spawn(async move {
+            handle_client_message(&launch_state, device_id, &request).await
+        });
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !state.webrtc_bridge.has_stream(session_id).await
+                || !std::fs::read_to_string(&log_path)
+                    .unwrap_or_default()
+                    .contains("\"spawned\"")
+            {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(state.webrtc_bridge.active_count().await, 0);
+
+        crate::host_settings::update_device(
+            device_id,
+            None,
+            Some(&serde_json::json!({"app_streaming": false})),
+        )
+        .unwrap();
+        state.pause_device_media(device_id).await;
+
+        assert!(!state.webrtc_bridge.has_stream(session_id).await);
+        assert_eq!(
+            state.sessions.negotiation_state(session_id),
+            Some(crate::sessions::NegotiationState::Idle)
+        );
+
+        let response = tokio::time::timeout(Duration::from_secs(3), launch)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&response, HostMessage::SessionError { .. }),
+            "expected cancelled stream_start to fail, got: {response:?}"
+        );
+
+        let offer_result = tokio::time::timeout(Duration::from_millis(300), async {
+            loop {
+                match events.recv().await {
+                    Ok(event @ HostMessage::Sdp { .. }) => break Some(event),
+                    Ok(_) => continue,
+                    Err(_) => break None,
+                }
+            }
+        })
+        .await;
+        assert!(
+            offer_result.is_err(),
+            "revoked starting stream must not emit an SDP offer: {offer_result:?}"
+        );
+
+        let answer = ClientMessage::Sdp {
+            v: protocol::PROTOCOL_VERSION,
+            session_id: session_id.into(),
+            sdp_type: protocol::SdpType::Answer,
+            sdp: "v=0\r\no=answer\r\n".into(),
+        };
+        let answer_response = handle_client_message(&state, device_id, &answer).await;
+        assert!(
+            matches!(&answer_response, HostMessage::SessionError { .. }),
+            "expected SDP answer refusal after revocation, got: {answer_response:?}"
+        );
+
+        let ice = ClientMessage::Ice {
+            v: protocol::PROTOCOL_VERSION,
+            session_id: session_id.into(),
+            candidate: "candidate:test".into(),
+            sdp_m_line_index: 0,
+        };
+        let ice_response = handle_client_message(&state, device_id, &ice).await;
+        assert!(
+            matches!(&ice_response, HostMessage::SessionError { .. }),
+            "expected ICE refusal after revocation, got: {ice_response:?}"
+        );
+
+        let log_contents = std::fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(!log_contents.contains("\"offer_sent\""));
+        assert!(!log_contents.contains("\"type\": \"answer\""));
+        assert!(!log_contents.contains("\"type\": \"ice\""));
+
         crate::host_settings::forget_device(device_id);
     }
 }

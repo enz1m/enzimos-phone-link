@@ -47,12 +47,19 @@ pub struct WebRtcBridge {
     next_generation: AtomicU64,
 }
 
+/// Reservation held while a worker process is starting.
+struct StartingSlot {
+    generation: u64,
+    cancel: tokio::sync::watch::Sender<bool>,
+    done: tokio::sync::watch::Receiver<bool>,
+}
+
 /// Slot in the sessions map. `Starting` acts as a reservation so other
 /// callers know a launch is in progress without holding the lock during I/O.
 enum SessionSlot {
     /// A process launch is in progress. The lock is released while waiting
     /// for READY / IPC connect, so other operations see this marker.
-    Starting,
+    Starting(StartingSlot),
     /// A fully running process with an active IPC connection.
     /// Boxed to avoid large size difference between variants.
     Running(Box<WebRtcProcess>),
@@ -154,6 +161,9 @@ impl WebRtcBridge {
         callback: FromWebRtcCallback,
         env_vars: &[(&str, &str)],
     ) -> Result<(), String> {
+        let (_done_tx, done_rx) = tokio::sync::watch::channel(false);
+        let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
+        let generation;
         let socket_path;
         {
             let mut sessions = self.sessions.lock().await;
@@ -182,7 +192,10 @@ impl WebRtcBridge {
                 ));
             }
 
-            socket_path = self.socket_dir.join(format!("webrtc-{session_id}.sock"));
+            generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+            socket_path = self
+                .socket_dir
+                .join(format!("webrtc-{session_id}-{generation}.sock"));
             // Ensure the final path fits within Unix socket address limits
             // (sockaddr_un.sun_path is 108 bytes on Linux).
             if socket_path.as_os_str().len() > 104 {
@@ -193,14 +206,36 @@ impl WebRtcBridge {
             }
 
             // Reserve the session ID before releasing the lock for worker startup.
-            sessions.insert(session_id.to_string(), SessionSlot::Starting);
+            sessions.insert(
+                session_id.to_string(),
+                SessionSlot::Starting(StartingSlot {
+                    generation,
+                    cancel: cancel_tx,
+                    done: done_rx,
+                }),
+            );
         }
 
         let remove_reservation = |sessions: &mut HashMap<String, SessionSlot>, sid: &str| {
-            if let Some(SessionSlot::Starting) = sessions.get(sid) {
+            if matches!(
+                sessions.get(sid),
+                Some(SessionSlot::Starting(slot)) if slot.generation == generation
+            ) {
                 sessions.remove(sid);
             }
         };
+
+        let abort_child = |mut child: Child, path: PathBuf| async move {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = tokio::fs::remove_file(&path).await;
+        };
+
+        if *cancel_rx.borrow() {
+            let mut sessions = self.sessions.lock().await;
+            remove_reservation(&mut sessions, session_id);
+            return Err("stream launch cancelled".to_string());
+        }
 
         let _ = tokio::fs::remove_file(&socket_path).await;
 
@@ -240,8 +275,7 @@ impl WebRtcBridge {
         let stdout = match child.stdout.take() {
             Some(s) => s,
             None => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                abort_child(child, socket_path).await;
                 let mut sessions = self.sessions.lock().await;
                 remove_reservation(&mut sessions, session_id);
                 return Err("webrtc-server has no stdout".to_string());
@@ -251,25 +285,33 @@ impl WebRtcBridge {
             stdout,
             Self::MAX_READY_LINE_BYTES as u64,
         ));
+        let wait_cancelled = async |rx: &mut tokio::sync::watch::Receiver<bool>| {
+            let _ = rx.wait_for(|cancelled| *cancelled).await;
+        };
+
         let mut ready_line = String::new();
-        let read_result = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            stdout.read_line(&mut ready_line),
-        )
-        .await;
+        let read_result = tokio::select! {
+            biased;
+            () = wait_cancelled(&mut cancel_rx) => {
+                abort_child(child, socket_path).await;
+                let mut sessions = self.sessions.lock().await;
+                remove_reservation(&mut sessions, session_id);
+                return Err("stream launch cancelled".to_string());
+            }
+            result = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                stdout.read_line(&mut ready_line),
+            ) => result,
+        };
         match read_result {
             Err(_) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                let _ = tokio::fs::remove_file(&socket_path).await;
+                abort_child(child, socket_path).await;
                 let mut sessions = self.sessions.lock().await;
                 remove_reservation(&mut sessions, session_id);
                 return Err("webrtc-server timed out waiting for READY".to_string());
             }
             Ok(Err(e)) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                let _ = tokio::fs::remove_file(&socket_path).await;
+                abort_child(child, socket_path).await;
                 let mut sessions = self.sessions.lock().await;
                 remove_reservation(&mut sessions, session_id);
                 return Err(format!("failed to read READY from webrtc-server: {e}"));
@@ -278,9 +320,7 @@ impl WebRtcBridge {
         }
 
         if !ready_line.starts_with("READY ") {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            let _ = tokio::fs::remove_file(&socket_path).await;
+            abort_child(child, socket_path).await;
             let mut sessions = self.sessions.lock().await;
             remove_reservation(&mut sessions, session_id);
             return Err(format!(
@@ -291,25 +331,29 @@ impl WebRtcBridge {
 
         // Connect to the IPC socket. If this fails, ensure the child
         // process is killed and reaped so it doesn't become an orphan.
-        let stream = match tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            UnixStream::connect(&socket_path),
-        )
-        .await
-        {
+        let connect_result = tokio::select! {
+            biased;
+            () = wait_cancelled(&mut cancel_rx) => {
+                abort_child(child, socket_path).await;
+                let mut sessions = self.sessions.lock().await;
+                remove_reservation(&mut sessions, session_id);
+                return Err("stream launch cancelled".to_string());
+            }
+            result = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                UnixStream::connect(&socket_path),
+            ) => result,
+        };
+        let stream = match connect_result {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                let _ = tokio::fs::remove_file(&socket_path).await;
+                abort_child(child, socket_path).await;
                 let mut sessions = self.sessions.lock().await;
                 remove_reservation(&mut sessions, session_id);
                 return Err(format!("failed to connect to webrtc-server IPC: {e}"));
             }
             Err(_) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                let _ = tokio::fs::remove_file(&socket_path).await;
+                abort_child(child, socket_path).await;
                 let mut sessions = self.sessions.lock().await;
                 remove_reservation(&mut sessions, session_id);
                 return Err("timed out connecting to webrtc-server IPC socket".to_string());
@@ -321,10 +365,19 @@ impl WebRtcBridge {
         let session_id_owned = session_id.to_string();
         let sessions_for_reader = self.sessions.clone();
         let cb = callback;
-        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
 
         {
             let mut sessions = self.sessions.lock().await;
+            let still_reserved = matches!(
+                sessions.get(session_id),
+                Some(SessionSlot::Starting(slot))
+                    if slot.generation == generation && !*slot.cancel.borrow()
+            );
+            if !still_reserved {
+                drop(sessions);
+                abort_child(child, socket_path).await;
+                return Err("stream launch cancelled".to_string());
+            }
             sessions.insert(
                 session_id.to_string(),
                 SessionSlot::Running(Box::new(WebRtcProcess {
@@ -462,11 +515,15 @@ impl WebRtcBridge {
                 Self::stop_process(&mut process).await;
                 Ok(())
             }
-            Some(SessionSlot::Starting) => {
-                // A launch is in progress. Put the reservation back and
-                // let the caller know.
-                sessions.insert(session_id.to_string(), SessionSlot::Starting);
-                Err(format!("session {session_id} is still starting"))
+            Some(SessionSlot::Starting(mut slot)) => {
+                drop(sessions);
+                let _ = slot.cancel.send(true);
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(GRACEFUL_SHUTDOWN_SECS),
+                    slot.done.changed(),
+                )
+                .await;
+                Ok(())
             }
             None => Err(format!(
                 "no WebRTC process running for session {session_id}"
@@ -485,13 +542,25 @@ impl WebRtcBridge {
         let entries: Vec<(String, SessionSlot)> = sessions.drain().collect();
         drop(sessions); // release lock before slow I/O
 
+        let mut cancelled = Vec::new();
         for (session_id, slot) in entries {
-            if let SessionSlot::Running(mut process) = slot {
-                Self::stop_process(&mut process).await;
-                eprintln!("webrtc-bridge: stopped process for session {session_id}");
+            match slot {
+                SessionSlot::Running(mut process) => {
+                    Self::stop_process(&mut process).await;
+                    eprintln!("webrtc-bridge: stopped process for session {session_id}");
+                }
+                SessionSlot::Starting(slot) => {
+                    let _ = slot.cancel.send(true);
+                    cancelled.push(slot.done);
+                }
             }
-            // Starting slots are simply discarded; the launch will see
-            // the reservation is gone and clean up its child.
+        }
+        for mut done in cancelled {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(GRACEFUL_SHUTDOWN_SECS),
+                done.changed(),
+            )
+            .await;
         }
     }
 
@@ -528,7 +597,7 @@ impl WebRtcBridge {
         let mut sessions = self.sessions.lock().await;
         let process = match sessions.get_mut(session_id) {
             Some(SessionSlot::Running(p)) => p,
-            Some(SessionSlot::Starting) => {
+            Some(SessionSlot::Starting(_)) => {
                 return Err(format!("session {session_id} is still starting"));
             }
             None => {
@@ -988,5 +1057,129 @@ sys.exit(1)
         );
 
         let _ = std::fs::remove_dir_all(&test_dir);
+    }
+
+    #[tokio::test]
+    async fn stop_stream_cancels_starting_worker_and_allows_restart() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::sync::Notify;
+
+        let fixture = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = fixture.path();
+        let delayed_script = dir.join("delayed-mock.py");
+        let log_path = dir.join("worker.log");
+        std::fs::write(
+            &delayed_script,
+            r#"#!/usr/bin/env python3
+import json, os, socket, sys, time
+
+socket_path = sys.argv[1]
+log_path = os.environ["MOCK_LOG"]
+delay = float(os.environ.get("MOCK_DELAY", "0"))
+with open(log_path, "a") as out:
+    out.write(json.dumps({"event": "spawned", "delay": delay}) + "\n")
+if delay > 0:
+    time.sleep(delay)
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.bind(socket_path)
+sock.listen(1)
+print(f"READY {socket_path}", flush=True)
+conn, _ = sock.accept()
+stream = conn.makefile("rw", buffering=1)
+stream.write(json.dumps({"type": "offer", "sdp": "v=0\r\no=mock\r\n"}) + "\n")
+stream.flush()
+with open(log_path, "a") as out:
+    out.write(json.dumps({"event": "offer_sent", "delay": delay}) + "\n")
+for line in stream:
+    if json.loads(line).get("type") == "shutdown":
+        break
+stream.close()
+conn.close()
+sock.close()
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&delayed_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let wrapper = dir.join("worker");
+        std::fs::write(
+            &wrapper,
+            format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", delayed_script.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let bridge = Arc::new(WebRtcBridge::new(wrapper, dir.to_owned()));
+        let offers = Arc::new(AtomicUsize::new(0));
+        let offers_first = offers.clone();
+        let bridge_first = bridge.clone();
+        let log_env = log_path.to_string_lossy().into_owned();
+        let first_log_env = log_env.clone();
+        let launch = tokio::spawn(async move {
+            bridge_first
+                .start_stream_with_env(
+                    "delayed",
+                    Arc::new(move |_, msg| {
+                        if matches!(msg, FromWebRtc::Offer { .. }) {
+                            offers_first.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }),
+                    &[("MOCK_LOG", &first_log_env), ("MOCK_DELAY", "5")],
+                )
+                .await
+        });
+
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !bridge.has_stream("delayed").await
+                || !std::fs::read_to_string(&log_path)
+                    .unwrap_or_default()
+                    .contains("\"spawned\"")
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(bridge.active_count().await, 0);
+
+        let started_stop = std::time::Instant::now();
+        bridge.stop_stream("delayed").await.unwrap();
+        assert!(!bridge.has_stream("delayed").await);
+        let launch_result = tokio::time::timeout(std::time::Duration::from_secs(2), launch)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            launch_result
+                .as_ref()
+                .is_err_and(|reason| reason.contains("cancelled")),
+            "expected cancelled error, got: {launch_result:?}"
+        );
+        assert!(started_stop.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(offers.load(Ordering::Relaxed), 0);
+
+        // A later generation for the same session must still launch cleanly.
+        let got_offer = Arc::new(Notify::new());
+        let got_offer_cb = got_offer.clone();
+        bridge
+            .start_stream_with_env(
+                "delayed",
+                Arc::new(move |_, msg| {
+                    if matches!(msg, FromWebRtc::Offer { .. }) {
+                        got_offer_cb.notify_one();
+                    }
+                }),
+                &[("MOCK_LOG", &log_env), ("MOCK_DELAY", "0")],
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), got_offer.notified())
+            .await
+            .unwrap();
+        bridge.stop_stream("delayed").await.unwrap();
+
+        let log_contents = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!log_contents.contains("\"event\": \"offer_sent\", \"delay\": 5"));
+        assert!(log_contents.contains("\"event\": \"offer_sent\", \"delay\": 0"));
     }
 }
