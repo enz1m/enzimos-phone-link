@@ -2348,6 +2348,15 @@ async fn handle_client_message(
     if matches!(message, ClientMessage::DesktopAttach { .. }) && !crate::host_settings::allowed(device_id, crate::host_settings::Feature::AppStreaming) {
         return HostMessage::Error { v: protocol::PROTOCOL_VERSION, reason: "Streaming is disabled for this phone".into() };
     }
+    if let ClientMessage::SecondDisplayStart { session_id, view: true, .. } = message
+        && !crate::host_settings::allowed(device_id, crate::host_settings::Feature::AppStreaming)
+    {
+        return HostMessage::SessionError {
+            v: protocol::PROTOCOL_VERSION,
+            session_id: session_id.clone(),
+            reason: "streaming or remote control is turned off on this computer".into(),
+        };
+    }
     if let Some(feature) = required_feature(message)
         && !crate::host_settings::allowed(device_id, feature)
     {
@@ -2496,6 +2505,22 @@ async fn handle_client_message(
             };
             match display {
                 Ok(display) => {
+                    let still_allowed = crate::host_settings::allowed(
+                        device_id,
+                        crate::host_settings::Feature::RemoteControl,
+                    ) && (!*view
+                        || crate::host_settings::allowed(
+                            device_id,
+                            crate::host_settings::Feature::AppStreaming,
+                        ));
+                    if !still_allowed {
+                        display.stop().await;
+                        return HostMessage::SessionError {
+                            v: protocol::PROTOCOL_VERSION,
+                            session_id: session_id.clone(),
+                            reason: "streaming or remote control is turned off on this computer".into(),
+                        };
+                    }
                     let (width, height) = (display.width, display.height);
                     if let Err(reason) = state.sessions.create_demo(session_id.clone(), width, height) {
                         display.stop().await;
@@ -4948,5 +4973,74 @@ mod tests {
             limits >= 5,
             "expected at least 5 rate limit violations, got {limits}"
         );
+    }
+
+    #[tokio::test]
+    async fn desktop_view_capture_setup_requires_app_streaming() {
+        let device_id = "device-no-streaming";
+        crate::host_settings::update_device(
+            device_id,
+            None,
+            Some(&serde_json::json!({
+                "app_streaming": false,
+                "remote_control": true,
+            })),
+        )
+        .unwrap();
+
+        let state = ServerState::new(ServerConfig::default());
+        let view_request = ClientMessage::SecondDisplayStart {
+            v: protocol::PROTOCOL_VERSION,
+            session_id: "desktop-view-revoked".into(),
+            width: 800,
+            height: 600,
+            view: true,
+            output: None,
+        };
+        let response = handle_client_message(&state, device_id, &view_request).await;
+        assert!(
+            matches!(
+                &response,
+                HostMessage::SessionError { session_id, reason, .. }
+                if session_id == "desktop-view-revoked" && reason.contains("turned off")
+            ),
+            "expected authorization refusal for desktop view, got: {response:?}"
+        );
+
+        let second_display_request = ClientMessage::SecondDisplayStart {
+            v: protocol::PROTOCOL_VERSION,
+            session_id: "second-display-allowed".into(),
+            width: 800,
+            height: 600,
+            view: false,
+            output: None,
+        };
+        let response = handle_client_message(&state, device_id, &second_display_request).await;
+        assert!(
+            !matches!(
+                &response,
+                HostMessage::SessionError { reason, .. } if reason.contains("turned off")
+            ),
+            "non-view second display should stay gated on remote_control, got: {response:?}"
+        );
+
+        crate::host_settings::update_device(
+            device_id,
+            None,
+            Some(&serde_json::json!({
+                "app_streaming": true,
+                "remote_control": false,
+            })),
+        )
+        .unwrap();
+        let response = handle_client_message(&state, device_id, &view_request).await;
+        assert!(
+            matches!(
+                &response,
+                HostMessage::SessionError { reason, .. } if reason.contains("turned off")
+            ),
+            "desktop view should still require remote_control, got: {response:?}"
+        );
+        crate::host_settings::forget_device(device_id);
     }
 }
