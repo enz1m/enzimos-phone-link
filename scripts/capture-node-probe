@@ -34,7 +34,7 @@ def main() -> None:
     response, _ = portal.CreateSession(
         dbus.ObjectPath(request_path),
         dbus.ObjectPath(session_path),
-        "dev.enzui.RemoteCaptureProbe",
+        "dev.enzim.RemoteCaptureProbe",
         empty,
     )
     if response != 0:
@@ -70,7 +70,7 @@ def main() -> None:
     response, _ = portal.SelectSources(
         dbus.ObjectPath(request_path),
         dbus.ObjectPath(session_path),
-        "dev.enzui.RemoteCaptureProbe",
+        "dev.enzim.RemoteCaptureProbe",
         select_options,
     )
     if response != 0:
@@ -79,7 +79,7 @@ def main() -> None:
     response, results = portal.Start(
         dbus.ObjectPath(request_path),
         dbus.ObjectPath(session_path),
-        "dev.enzui.RemoteCaptureProbe",
+        "dev.enzim.RemoteCaptureProbe",
         "",
         empty,
     )
