@@ -21,7 +21,7 @@ async fn main() -> ExitCode {
                 .map(std::path::PathBuf::from)
                 .filter(|path| path.is_absolute())
                 .unwrap_or_else(|| "/usr/lib/enzui/bin".into());
-            let error = std::process::Command::new(directory.join("enzui-settings"))
+            let error = std::process::Command::new(directory.join("enzimos-settings"))
                 .env("ENZUI_SETTINGS_PAGE", "phone")
                 .env_remove("ENZUI_SETTINGS_PLUGIN")
                 .exec();

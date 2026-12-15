@@ -1,7 +1,7 @@
 [Unit]
 Description=enzimOS Phone Link
 Documentation=file:/usr/share/doc/enzimos-phone-link/README.md
-PartOf=enzui-session.target
+PartOf=enzimos-session.target
 After=graphical-session-pre.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
@@ -20,4 +20,4 @@ LimitCORE=0
 NoNewPrivileges=yes
 
 [Install]
-WantedBy=enzui-session.target
+WantedBy=enzimos-session.target

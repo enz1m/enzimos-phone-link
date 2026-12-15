@@ -4,7 +4,7 @@
 
 Check that the Phone Link host package is installed and that you are in an
 active enzUI Wayland session. The user service belongs to
-`enzui-session.target` and starts when enabled in Settings. If an older host
+`enzimos-session.target` and starts when enabled in Settings. If an older host
 is running, save any remote work and stop it before turning on Phone Link.
 
 ```sh
