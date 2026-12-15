@@ -141,7 +141,7 @@ def run(control):
     env["HYPRLAND_INSTANCE_SIGNATURE"] = env["ENZREMOTE_HYPRLAND_INSTANCE"]
     env["XDG_CURRENT_DESKTOP"] = "Hyprland"
     env["PATH"] = str(root) + os.pathsep + env["PATH"]
-    prefix = Path(env.get("ENZREMOTE_COMPOSITOR_BUILD_DIR", "/usr/lib/enzui/compositor"))
+    prefix = Path(env.get("ENZREMOTE_COMPOSITOR_BUILD_DIR", "/usr/lib/enzimos-desktop/compositor"))
     env["LD_LIBRARY_PATH"] = str(prefix / "prefix/lib") + os.pathsep + env.get("LD_LIBRARY_PATH", "")
     children = []
     session = None

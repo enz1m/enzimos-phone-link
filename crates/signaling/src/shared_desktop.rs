@@ -167,7 +167,7 @@ impl DesktopTarget {
     pub(crate) fn installation(&self) -> Result<PathBuf, String> {
         let root = std::env::var_os("ENZREMOTE_DESKTOP_ROOT")
             .map(PathBuf::from)
-            .or_else(|| Path::new("/usr/share/enzui/enzui-hypr").is_file().then(|| PathBuf::from("/usr/share/enzui")))
+            .or_else(|| Path::new("/usr/share/enzimos-desktop/enzui-hypr").is_file().then(|| PathBuf::from("/usr/share/enzimos-desktop")))
             .or_else(|| self.buildroot.parent()?.parent().map(Path::to_path_buf))
             .ok_or("Desktop installation root is unavailable")?;
         if !root.is_absolute() || !root.join("enzui-hypr").is_file() {

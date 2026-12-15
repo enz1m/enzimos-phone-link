@@ -39,7 +39,7 @@ fn apps_root() -> PathBuf {
     std::env::var_os("ENZREMOTE_DESKTOP_APP_DIR")
         .or_else(|| std::env::var_os("ENZREMOTE_ICED_APPS_DIR"))
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/lib/enzui/apps"))
+        .unwrap_or_else(|| PathBuf::from("/usr/lib/enzimos-desktop/apps"))
 }
 
 fn executable(root: &Path, id: &str) -> Option<PathBuf> {

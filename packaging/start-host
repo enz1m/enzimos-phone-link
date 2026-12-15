@@ -12,17 +12,17 @@ else
         exit 78
     fi
 fi
-export ENZREMOTE_COMPOSITOR_HELPER="${ENZREMOTE_COMPOSITOR_HELPER:-/usr/share/enzui/enzui-hypr}"
-export ENZREMOTE_COMPOSITOR_BUILD_DIR="${ENZREMOTE_COMPOSITOR_BUILD_DIR:-/usr/lib/enzui/compositor}"
-export ENZREMOTE_ICED_APPS_DIR="${ENZREMOTE_ICED_APPS_DIR:-/usr/lib/enzui/apps}"
+export ENZREMOTE_COMPOSITOR_HELPER="${ENZREMOTE_COMPOSITOR_HELPER:-/usr/share/enzimos-desktop/enzui-hypr}"
+export ENZREMOTE_COMPOSITOR_BUILD_DIR="${ENZREMOTE_COMPOSITOR_BUILD_DIR:-/usr/lib/enzimos-desktop/compositor}"
+export ENZREMOTE_ICED_APPS_DIR="${ENZREMOTE_ICED_APPS_DIR:-/usr/lib/enzimos-desktop/apps}"
 export ENZREMOTE_WEBRTC_HELPER="$helpers/phone-link-webrtc-server"
 export ENZREMOTE_INPUT_WL_HELPER="$helpers/phone-link-input-wl"
 export ENZREMOTE_SCREENCOPY_HELPER="$helpers/phone-link-screencopy"
 export ENZREMOTE_UPLINK_HELPER="$helpers/phone-link-uplink"
 export ENZREMOTE_PORTAL_HELPER="$helpers/portal-session-helper"
 export ENZREMOTE_DESKTOP_INPUT_HELPER="$helpers/desktop-input"
-export ENZREMOTE_WINDOW_SNAPSHOT_HELPER=/usr/lib/enzui/bin/window-snapshot
-export ENZREMOTE_PLACEHOLDER_HELPER=/usr/lib/enzui/bin/enzui-remote-placeholder
+export ENZREMOTE_WINDOW_SNAPSHOT_HELPER=/usr/lib/enzimos-desktop/bin/window-snapshot
+export ENZREMOTE_PLACEHOLDER_HELPER=/usr/lib/enzimos-desktop/bin/enzui-remote-placeholder
 export ENZREMOTE_CLIPBOARD_BACKEND=shell
 export ENZREMOTE_REQUIRE_ACTIVE_SESSION=1
 export ENZREMOTE_REQUIRE_PAIRING=1

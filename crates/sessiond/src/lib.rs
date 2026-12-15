@@ -321,7 +321,7 @@ pub fn default_helper() -> Result<PathBuf, String> {
     if let Some(path) = env::var_os("ENZREMOTE_COMPOSITOR_HELPER") {
         return Ok(PathBuf::from(path));
     }
-    Ok(PathBuf::from("/usr/share/enzui/enzui-hypr"))
+    Ok(PathBuf::from("/usr/share/enzimos-desktop/enzui-hypr"))
 }
 
 /// Path to the portal capture probe helper script.
@@ -356,7 +356,7 @@ pub(crate) fn compositor_buildroot() -> Result<PathBuf, String> {
     if let Some(path) = env::var_os("ENZREMOTE_COMPOSITOR_BUILD_DIR") {
         return Ok(PathBuf::from(path));
     }
-    Ok(PathBuf::from("/usr/lib/enzui/compositor"))
+    Ok(PathBuf::from("/usr/lib/enzimos-desktop/compositor"))
 }
 
 /// Create a new session from a manifest, launching the compositor and app.

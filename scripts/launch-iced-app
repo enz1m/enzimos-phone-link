@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-apps="${ENZREMOTE_ICED_APPS_DIR:-/usr/lib/enzui/apps}"
+apps="${ENZREMOTE_ICED_APPS_DIR:-/usr/lib/enzimos-desktop/apps}"
 id="${1:-}"
 case "$id" in
     enzim-files|enzim-text|enzim-terminal|enzim-task-manager|enzim-calendar|enzim-mail|enzim-music|enzim-reader|enzim-store|enzim-remote) ;;
