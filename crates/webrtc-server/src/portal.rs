@@ -26,7 +26,7 @@ pub struct PortalCapture {
 
 impl PortalCapture {
     pub fn start() -> Result<Self, String> {
-        let helper = enzremote_webrtc_ipc::layout::helper("ENZREMOTE_PORTAL_HELPER", "portal-session-helper");
+        let helper = phone_link_webrtc_ipc::layout::helper("ENZREMOTE_PORTAL_HELPER", "portal-session-helper");
         Self::start_with_helper(&helper, Duration::from_secs(8))
     }
 

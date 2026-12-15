@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 use crate::input_bridge::InputBridge;
 use crate::ipc::FromWebRtc;
 use crate::wayland_input::WaylandInputBridge;
-use enzremote_webrtc_ipc::compositor::Compositor;
+use phone_link_webrtc_ipc::compositor::Compositor;
 
 const COMPOSITOR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-fn borrowed_desktop_control_allowed(message: &enzremote_control::ControlMessage) -> bool {
-    use enzremote_control::ControlMessage::*;
+fn borrowed_desktop_control_allowed(message: &phone_link_control::ControlMessage) -> bool {
+    use phone_link_control::ControlMessage::*;
     matches!(
         message,
         Pointer { .. }
@@ -38,20 +38,20 @@ fn borrowed_desktop_control_allowed(message: &enzremote_control::ControlMessage)
     )
 }
 
-fn requires_input_queue(message: &enzremote_control::ControlMessage) -> bool {
+fn requires_input_queue(message: &phone_link_control::ControlMessage) -> bool {
     message.to_worker_command().is_some()
         || matches!(
             message,
-            enzremote_control::ControlMessage::InputDrain { .. }
+            phone_link_control::ControlMessage::InputDrain { .. }
         )
 }
 
 fn process_queued_input(
-    message: &enzremote_control::ControlMessage,
+    message: &phone_link_control::ControlMessage,
     failed: &AtomicBool,
-    forward: impl FnOnce(&enzremote_control::ControlMessage) -> Result<(), String>,
+    forward: impl FnOnce(&phone_link_control::ControlMessage) -> Result<(), String>,
 ) -> Option<String> {
-    if let enzremote_control::ControlMessage::InputDrain { serial, .. } = message {
+    if let phone_link_control::ControlMessage::InputDrain { serial, .. } = message {
         let applied = !failed.swap(false, Ordering::SeqCst);
         Some(serde_json::json!({"type":"input_drain_ack", "v":1, "serial":serial, "applied":applied}).to_string())
     } else {
@@ -86,7 +86,7 @@ pub enum InputHandler {
 
 impl InputHandler {
     /// Forward a control message to the input system.
-    pub fn send(&self, message: &enzremote_control::ControlMessage) -> Result<(), String> {
+    pub fn send(&self, message: &phone_link_control::ControlMessage) -> Result<(), String> {
         match self {
             InputHandler::Eis(bridge) => bridge.send(message),
             InputHandler::Wayland(bridge) => bridge.send(message),
@@ -141,7 +141,7 @@ pub struct WebRtcPipeline {
     /// Server-created data channel for sending messages back to the client.
     data_channel: Mutex<Option<gst_webrtc::WebRTCDataChannel>>,
     /// A bounded queue keeps blocking input IPC off GStreamer's data-channel callback.
-    input_tx: Mutex<Option<std::sync::mpsc::SyncSender<enzremote_control::ControlMessage>>>,
+    input_tx: Mutex<Option<std::sync::mpsc::SyncSender<phone_link_control::ControlMessage>>>,
     /// Handle to the dedicated input processing thread.
     input_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     input_failed: AtomicBool,
@@ -532,8 +532,8 @@ fn virtual_interface(name: &str) -> bool {
 /// Set `ENZREMOTE_ICE_ALL_INTERFACES=1` to consider every interface.
 fn restrict_ice_interfaces(webrtcbin: &gst::Element) {
     let ice = webrtcbin.property::<gst_webrtc::WebRTCICE>("ice-agent");
-    ice.set_property("min-rtp-port", enzremote_webrtc_ipc::layout::MEDIA_PORT_FIRST);
-    ice.set_property("max-rtp-port", enzremote_webrtc_ipc::layout::MEDIA_PORT_LAST);
+    ice.set_property("min-rtp-port", phone_link_webrtc_ipc::layout::MEDIA_PORT_FIRST);
+    ice.set_property("max-rtp-port", phone_link_webrtc_ipc::layout::MEDIA_PORT_LAST);
     if ice.find_property("ice-tcp").is_some() { ice.set_property("ice-tcp", false); }
     if std::env::var_os("ENZREMOTE_ICE_ALL_INTERFACES").is_some() {
         return;
@@ -1062,7 +1062,7 @@ impl WebRtcPipeline {
 
         if self.input_handler.is_some() {
             // Drop messages on overflow so a blocked worker cannot stall GStreamer.
-            let (tx, rx) = std::sync::mpsc::sync_channel::<enzremote_control::ControlMessage>(256);
+            let (tx, rx) = std::sync::mpsc::sync_channel::<phone_link_control::ControlMessage>(256);
             let weak = Arc::downgrade(self);
             let handle = std::thread::Builder::new()
                 .name("input-fast-path".into())
@@ -1243,7 +1243,7 @@ impl WebRtcPipeline {
 
     // ── Internal ──────────────────────────────────────────────────────
 
-    /// Try to launch `enzremote-screencopy` for low-latency wlr-screencopy
+    /// Try to launch `phone-link-screencopy` for low-latency wlr-screencopy
     /// capture. Returns the GStreamer source description, child process,
     /// FIFO path, and FIFO reader.
     ///
@@ -1272,14 +1272,14 @@ impl WebRtcPipeline {
                 let candidate = dir
                     .parent()?
                     .join("screencopy")
-                    .join("enzremote-screencopy");
+                    .join("phone-link-screencopy");
                 if candidate.is_file() {
                     Some(candidate)
                 } else {
                     None
                 }
             })
-            .ok_or_else(|| "enzremote-screencopy binary not found".to_string())?;
+            .ok_or_else(|| "phone-link-screencopy binary not found".to_string())?;
 
         if !helper_path.is_file() {
             return Err(format!(
@@ -1979,7 +1979,7 @@ impl WebRtcPipeline {
             let Some(msg_str) = message else { return };
             let Some(state) = weak.upgrade() else { return };
 
-            match enzremote_control::parse_control_message(msg_str) {
+            match phone_link_control::parse_control_message(msg_str) {
                 Ok(ctrl_msg) => {
                     if (std::env::var_os("ENZREMOTE_DESKTOP_INPUT_SOCKET").is_some() || std::env::var("ENZREMOTE_FULL_DESKTOP").as_deref()==Ok("1"))
                         && !borrowed_desktop_control_allowed(&ctrl_msg) {
@@ -1993,19 +1993,19 @@ impl WebRtcPipeline {
                         if !queued {
                             state.input_failed.store(true, Ordering::SeqCst);
                             eprintln!("webrtc-server: input queue unavailable or full");
-                            if let enzremote_control::ControlMessage::InputDrain { serial, .. } = &ctrl_msg {
+                            if let phone_link_control::ControlMessage::InputDrain { serial, .. } = &ctrl_msg {
                                 state.send_to_client(&serde_json::json!({"type":"input_drain_ack", "v":1, "serial":serial, "applied":false}).to_string());
                             }
                         }
                     }
                     // Pipeline-control messages that need special handling:
                     match &ctrl_msg {
-                        enzremote_control::ControlMessage::StreamConfig { .. } => {
+                        phone_link_control::ControlMessage::StreamConfig { .. } => {
                             let supported = state.prepare_content_viewport();
                             let input_drain = state.input_tx.lock().is_ok_and(|guard| guard.is_some());
                             state.send_to_client(&serde_json::json!({"type":"stream_config", "v":1, "content_resize":supported, "input_drain":input_drain}).to_string());
                         }
-                        enzremote_control::ControlMessage::ContentSize { width, height, serial, .. } => {
+                        phone_link_control::ControlMessage::ContentSize { width, height, serial, .. } => {
                             let started = std::time::Instant::now();
                             let applied = state.content_ready.load(Ordering::Relaxed)
                                 && state.content_viewport.as_ref().is_some_and(|v| match v.apply(*width, *height) {
@@ -2015,15 +2015,15 @@ impl WebRtcPipeline {
                             eprintln!("content-resize: serial={serial} width={width} height={height} applied={applied} control_ms={:.1}", started.elapsed().as_secs_f64() * 1000.0);
                             state.send_to_client(&serde_json::json!({"type":"content_size_ack", "v":1, "serial":serial, "width":width, "height":height, "applied":applied}).to_string());
                         }
-                        enzremote_control::ControlMessage::Keyframe { .. } => {
+                        phone_link_control::ControlMessage::Keyframe { .. } => {
                             state.request_keyframe();
                         }
-                        enzremote_control::ControlMessage::Gamepad { id, connected, buttons, lx, ly, rx, ry, lt, rt, .. } => {
+                        phone_link_control::ControlMessage::Gamepad { id, connected, buttons, lx, ly, rx, ry, lt, rt, .. } => {
                             state.handle_gamepad(*id, *connected, crate::gamepad::PadState {
                                 buttons: *buttons, lx: *lx, ly: *ly, rx: *rx, ry: *ry, lt: *lt, rt: *rt,
                             });
                         }
-                        enzremote_control::ControlMessage::Bitrate { target_kbps, .. } => {
+                        phone_link_control::ControlMessage::Bitrate { target_kbps, .. } => {
                             // Update the ABR ceiling and apply the bitrate.
                             // This does NOT disable ABR — it sets the maximum
                             // bitrate that ABR will target. ABR can still
@@ -2052,30 +2052,30 @@ impl WebRtcPipeline {
                                 gcc.set_property("max-bitrate", ceiling);
                             }
                         }
-                        enzremote_control::ControlMessage::NetworkStats {
+                        phone_link_control::ControlMessage::NetworkStats {
                             packet_loss,
                             rtt_ms,
                             ..
                         } => {
                             state.handle_network_stats(*packet_loss, *rtt_ms);
                         }
-                        enzremote_control::ControlMessage::ListWindows { .. } => {
+                        phone_link_control::ControlMessage::ListWindows { .. } => {
                             state.handle_list_windows();
                         }
-                        enzremote_control::ControlMessage::FocusWindow {
+                        phone_link_control::ControlMessage::FocusWindow {
                             window_address, ..
                         } => {
                             state.handle_focus_window(window_address);
                         }
-                        enzremote_control::ControlMessage::Resize {
+                        phone_link_control::ControlMessage::Resize {
                             width, height, ..
                         } => {
                             state.handle_resize(*width, *height);
                         }
-                        enzremote_control::ControlMessage::Clipboard { text, .. } => {
+                        phone_link_control::ControlMessage::Clipboard { text, .. } => {
                             state.handle_clipboard(text);
                         }
-                        enzremote_control::ControlMessage::LaunchApp { app_id, .. } => {
+                        phone_link_control::ControlMessage::LaunchApp { app_id, .. } => {
                             state.handle_launch_app(app_id);
                         }
                         _ => {}
@@ -2233,7 +2233,7 @@ impl WebRtcPipeline {
     /// Sends a focus + fullscreen command to the Hyprland compositor as a
     /// Lua `eval` request. Uses `focuswindow` dispatch then
     /// maximizes the window so it fills the mobile viewport.
-    /// `window_address` is pre-validated to hex-only by `enzremote_control`.
+    /// `window_address` is pre-validated to hex-only by `phone_link_control`.
     fn handle_focus_window(&self, window_address: &str) {
         let instance = std::env::var("ENZREMOTE_HYPRLAND_INSTANCE").unwrap_or_default();
         if instance.is_empty() {
@@ -2609,7 +2609,7 @@ mod tests {
 
     #[test]
     fn input_drain_uses_input_order_instead_of_the_pipeline_callback() {
-        use enzremote_control::ControlMessage;
+        use phone_link_control::ControlMessage;
         let drain = ControlMessage::InputDrain { v: 1, serial: 9 };
         assert!(borrowed_desktop_control_allowed(&drain));
         assert!(requires_input_queue(&drain));
@@ -2624,7 +2624,7 @@ mod tests {
 
     #[test]
     fn queued_drain_reports_previous_forwarding_and_queue_failures() {
-        use enzremote_control::ControlMessage;
+        use phone_link_control::ControlMessage;
         let failed = AtomicBool::new(false);
         let mut forwarded = Vec::new();
         let input = ControlMessage::Text {
@@ -2698,11 +2698,11 @@ mod tests {
             r#"{"v":1,"type":"clipboard","text":"private"}"#,
             r#"{"v":1,"type":"launch_app","app_id":"terminal"}"#,
         ] {
-            let message = enzremote_control::parse_control_message(request).unwrap();
+            let message = phone_link_control::parse_control_message(request).unwrap();
             assert!(!borrowed_desktop_control_allowed(&message));
         }
         let text =
-            enzremote_control::parse_control_message(r#"{"v":1,"type":"text","text":"same app"}"#)
+            phone_link_control::parse_control_message(r#"{"v":1,"type":"text","text":"same app"}"#)
                 .unwrap();
         assert!(borrowed_desktop_control_allowed(&text));
     }

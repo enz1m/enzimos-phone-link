@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build the Wayland-native input worker (enzremote-input-wl).
+# Build the Wayland-native input worker (phone-link-input-wl).
 #
 # Uses zwlr_virtual_pointer_v1 for pointer/touch/button/scroll input
 # and zwp_virtual_keyboard_v1 for keyboard key events,
@@ -10,7 +10,7 @@ set -euo pipefail
 project_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 compositor_root=${ENZUI_COMPOSITOR_SETUP_DIR:?Set ENZUI_COMPOSITOR_SETUP_DIR to the initialized Shell source checkout}
 build_dir=$project_root/target/input-wl
-binary=$build_dir/enzremote-input-wl
+binary=$build_dir/phone-link-input-wl
 read -r -a wayland_flags <<<"$(pkg-config --cflags --libs wayland-client xkbcommon)"
 
 ptr_xml=$compositor_root/vendor/Hyprland/protocols/wlr-virtual-pointer-unstable-v1.xml
@@ -31,7 +31,7 @@ temporary=$(mktemp "$binary.XXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
 cc -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -std=c11 -Wall -Wextra -Werror \
     -I"$build_dir" \
-    "$project_root/tools/enzremote-input-wl.c" \
+    "$project_root/tools/phone-link-input-wl.c" \
     "$build_dir/wlr-virtual-pointer-unstable-v1-protocol.c" \
     "$build_dir/virtual-keyboard-unstable-v1-protocol.c" \
     -o "$temporary" "${wayland_flags[@]}" -lrt

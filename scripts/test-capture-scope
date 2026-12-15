@@ -7,8 +7,8 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 target = Path(os.environ.get('CARGO_TARGET_DIR', root / 'target'))
-binary = target.resolve() / 'debug/enzremote-webrtc-server'
-assert binary.is_file(), 'Build enzremote-webrtc-server first'
+binary = target.resolve() / 'debug/phone-link-webrtc-server'
+assert binary.is_file(), 'Build phone-link-webrtc-server first'
 (root / 'target').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='scope-', dir=root / 'target') as directory:
     directory = Path(directory)
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='scope-', dir=root / 'target') as direct
                ENZREMOTE_PORTAL_HELPER=str(portal),
                ENZREMOTE_SCREENCOPY_HELPER=str(capture),
                ENZREMOTE_SCOPE_TEST_MARKER=str(marker))
-    helper = root / 'target/screencopy/enzremote-screencopy'
+    helper = root / 'target/screencopy/phone-link-screencopy'
     assert helper.is_file(), 'Build the screencopy helper first'
     direct = subprocess.run([str(helper)], env=env, capture_output=True, text=True, timeout=3)
     assert direct.returncode != 0 and 'named-output capture is not supported' in direct.stderr

@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
     if ((argc != 5 && argc != 6) ||
         (argc == 6 && strcmp(argv[5], "--click") != 0)) {
         fprintf(stderr,
-                "usage: enzremote-input-pointer WIDTH HEIGHT X Y [--click]\n");
+                "usage: phone-link-input-pointer WIDTH HEIGHT X Y [--click]\n");
         return 2;
     }
     if (parse_coordinate(argv[1], &width) < 0 ||

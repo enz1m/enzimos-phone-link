@@ -632,8 +632,8 @@ pub struct SessionInfo {
 }
 
 // Re-use the canonical defaults from the session crate to prevent divergence.
-use enzremote_session::default_refresh_hz;
-use enzremote_session::default_scale;
+use phone_link_session::default_refresh_hz;
+use phone_link_session::default_scale;
 
 /// Parse and validate a client message from JSON text.
 ///

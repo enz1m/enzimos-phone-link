@@ -1,7 +1,7 @@
 //! Video from the phone to the computer: screen mirroring in a window, or
 //! the phone camera as a PipeWire camera for other apps.
 //!
-//! The phone offers a send-only WebRTC video stream; `enzremote-uplink`
+//! The phone offers a send-only WebRTC video stream; `phone-link-uplink`
 //! (crates/uplink: webrtcbin + native enzUI window or `pipewiresink`) answers. Input from the
 //! mirror window goes back to the phone as `uplink_input`.
 
@@ -28,7 +28,7 @@ pub struct Uplinks {
 fn helper() -> std::path::PathBuf {
     std::env::var_os("ENZREMOTE_UPLINK_HELPER")
         .map(Into::into)
-        .unwrap_or_else(|| std::path::PathBuf::from("enzremote-uplink"))
+        .unwrap_or_else(|| std::path::PathBuf::from("phone-link-uplink"))
 }
 
 /// The receiver is installed (absolute path or found on PATH).

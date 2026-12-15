@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
-//! enzremote-session CLI: session lifecycle management for the enzremote system.
+//! phone-link-session CLI: session lifecycle management for the enzremote system.
 //!
 //! Subcommands: `stream` (start streaming session), `create`/`stop`/`inspect`/
 //! `resize`/`resume` (session management), `probe` (capability detection),
 //! `status` (session status), `eis-broker` (EIS input bridge).
 
-use enzremote_session::eis_broker::run_eis_broker;
-use enzremote_session::{
+use phone_link_session::eis_broker::run_eis_broker;
+use phone_link_session::{
     create_session, default_capture_helper, default_helper, default_input_pointer_helper,
     inspect_session, load_manifest, probe_capabilities, resize_session_full, resume_session,
     send_pointer, start_stream, stop_session, stop_stream,
@@ -56,7 +56,7 @@ fn run() -> Result<(), String> {
             let values: Vec<String> = arguments.collect();
             if values.len() < 2 || values.len() > 4 {
                 return Err(
-                    "usage: enzremote-session resize SESSION_ID WIDTHxHEIGHT [SCALE] [REFRESH_HZ]"
+                    "usage: phone-link-session resize SESSION_ID WIDTHxHEIGHT [SCALE] [REFRESH_HZ]"
                         .into(),
                 );
             }
@@ -79,7 +79,7 @@ fn run() -> Result<(), String> {
         Some("stream") => {
             let values: Vec<String> = arguments.collect();
             if values.len() != 2 {
-                return Err("usage: enzremote-session stream SESSION_ID CONSUMER".into());
+                return Err("usage: phone-link-session stream SESSION_ID CONSUMER".into());
             }
             print_json(&start_stream(
                 &values[0],
@@ -90,7 +90,7 @@ fn run() -> Result<(), String> {
         Some("pointer") => {
             let values: Vec<String> = arguments.collect();
             if !(values.len() == 3 || (values.len() == 4 && values[3] == "--click")) {
-                return Err("usage: enzremote-session pointer SESSION_ID X Y [--click]".into());
+                return Err("usage: phone-link-session pointer SESSION_ID X Y [--click]".into());
             }
             let x = values[1]
                 .parse()
@@ -120,9 +120,9 @@ fn run() -> Result<(), String> {
         }
         Some("version" | "-V" | "--version") => {
             println!(
-                "enzremote-session {} (schema v{})",
+                "phone-link-session {} (schema v{})",
                 env!("CARGO_PKG_VERSION"),
-                enzremote_session::SCHEMA_VERSION
+                phone_link_session::SCHEMA_VERSION
             );
             Ok(())
         }
@@ -140,16 +140,16 @@ fn one_argument(
 ) -> Result<String, String> {
     let value = arguments
         .next()
-        .ok_or_else(|| format!("usage: enzremote-session {usage}"))?;
+        .ok_or_else(|| format!("usage: phone-link-session {usage}"))?;
     if arguments.next().is_some() {
-        return Err(format!("usage: enzremote-session {usage}"));
+        return Err(format!("usage: phone-link-session {usage}"));
     }
     Ok(value)
 }
 
 fn no_arguments(mut arguments: impl Iterator<Item = String>, usage: &str) -> Result<(), String> {
     if arguments.next().is_some() {
-        Err(format!("usage: enzremote-session {usage}"))
+        Err(format!("usage: phone-link-session {usage}"))
     } else {
         Ok(())
     }
@@ -180,7 +180,7 @@ fn usage() {
 }
 
 fn usage_text() -> &'static str {
-    "Usage: enzremote-session COMMAND\n\n\
+    "Usage: phone-link-session COMMAND\n\n\
      Commands:\n  \
        validate MANIFEST.json   Validate and normalize a session manifest\n  \
        probe                    Probe local media and graphics capabilities\n  \

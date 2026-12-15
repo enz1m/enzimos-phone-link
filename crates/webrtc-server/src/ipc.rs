@@ -1,2 +1,2 @@
-//! Re-export the shared IPC types from `enzremote-webrtc-ipc`.
-pub use enzremote_webrtc_ipc::*;
+//! Re-export the shared IPC types from `phone-link-webrtc-ipc`.
+pub use phone_link_webrtc_ipc::*;

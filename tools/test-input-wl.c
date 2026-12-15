@@ -1,5 +1,5 @@
 #define main input_worker_main
-#include "enzremote-input-wl.c"
+#include "phone-link-input-wl.c"
 #undef main
 
 #include <assert.h>

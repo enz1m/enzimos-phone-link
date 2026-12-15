@@ -2,7 +2,7 @@
 Type=Application
 Name=Phone Link
 Comment=Paired phones, sharing and application streaming
-Exec=/usr/libexec/enzimos-phone-link/enzremote-signaling settings
+Exec=/usr/libexec/enzimos-phone-link/phone-link-signaling settings
 Icon=dev.enzim.PhoneLink
 NoDisplay=true
 Terminal=false

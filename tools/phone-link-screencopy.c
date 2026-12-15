@@ -1,12 +1,12 @@
 /**
- * enzremote-screencopy: Low-latency wlr-screencopy frame capture.
+ * phone-link-screencopy: Low-latency wlr-screencopy frame capture.
  *
  * Persistent process that captures frames from a Wayland compositor
  * using the zwlr_screencopy_manager_v1 protocol and writes raw pixel
  * data (BGRA or RGB) to stdout or a FIFO.
  *
  * Usage:
- *   enzremote-screencopy [--fps N] [--format rgb|bgra]
+ *   phone-link-screencopy [--fps N] [--format rgb|bgra]
  *
  * Environment:
  *   WAYLAND_DISPLAY   Target compositor (e.g., wayland-2)
@@ -78,7 +78,7 @@ struct capture_state {
 
 
 static int create_shm_file(size_t size) {
-    char name[] = "/enzremote-screencopy-XXXXXX";
+    char name[] = "/phone-link-screencopy-XXXXXX";
     int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
     if (fd < 0) return -1;
     shm_unlink(name);

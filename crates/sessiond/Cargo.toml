@@ -1,5 +1,5 @@
 [package]
-name = "enzremote-session"
+name = "phone-link-session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-enzremote-webrtc-ipc = { path = "../webrtc-ipc" }
+phone-link-webrtc-ipc = { path = "../webrtc-ipc" }
 serde.workspace = true
 serde_json.workspace = true
 nix = { version = "0.31", features = ["fs", "signal", "socket", "uio"] }

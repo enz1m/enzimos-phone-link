@@ -25,7 +25,7 @@ async fn launch_desktop_app(
     session_id: &str,
     app_id: &str,
     target: crate::shared_desktop::DesktopTarget,
-    viewport: enzremote_session::Viewport,
+    viewport: phone_link_session::Viewport,
 ) -> HostMessage {
     let _guard = SHARED_DESKTOP_LAUNCH.lock().await;
     let result = async {
@@ -239,7 +239,7 @@ fn watch_private_app(state: &Arc<ServerState>, id: &str) {
                 missing_since = None;
                 let fit_id = id.clone();
                 if let Ok(Ok(Some(scale))) =
-                    tokio::task::spawn_blocking(move || enzremote_session::fit_windows(&fit_id)).await
+                    tokio::task::spawn_blocking(move || phone_link_session::fit_windows(&fit_id)).await
                 {
                     eprintln!("session {id}: screen scale {scale} to fit its windows");
                 }
@@ -258,7 +258,7 @@ fn watch_private_app(state: &Arc<ServerState>, id: &str) {
         };
         let failed_start = started.elapsed() < APP_START_WINDOW + APP_GONE_GRACE;
         let reason_id = id.clone();
-        let reason = tokio::task::spawn_blocking(move || enzremote_session::app_exit_reason(&reason_id))
+        let reason = tokio::task::spawn_blocking(move || phone_link_session::app_exit_reason(&reason_id))
             .await
             .ok()
             .flatten();
@@ -518,7 +518,7 @@ pub struct ServerState {
     connections: Mutex<HashMap<String, ConnectionInfo>>,
     /// Session-to-device binding: maps session_id -> device_id of the controller.
     session_owners: Mutex<HashMap<String, String>>,
-    /// Session manager backed by enzremote-session.
+    /// Session manager backed by phone-link-session.
     sessions: SessionManager,
     /// Broadcast channel for shutdown signaling.
     shutdown_tx: broadcast::Sender<()>,
@@ -611,9 +611,9 @@ impl ServerState {
         let webrtc_binary =
             crate::webrtc_bridge::WebRtcBridge::find_binary().unwrap_or_else(|| {
                 eprintln!(
-                    "warning: enzremote-webrtc-server binary not found; streaming will not work"
+                    "warning: phone-link-webrtc-server binary not found; streaming will not work"
                 );
-                std::path::PathBuf::from("enzremote-webrtc-server")
+                std::path::PathBuf::from("phone-link-webrtc-server")
             });
         let socket_dir = std::env::temp_dir().join("enzremote");
         let _ = std::fs::create_dir_all(&socket_dir);
@@ -2795,7 +2795,7 @@ async fn handle_client_message(
                         session_id,
                         app_id,
                         target,
-                        enzremote_session::Viewport {
+                        phone_link_session::Viewport {
                             width: *width,
                             height: *height,
                             scale: *scale,
@@ -3276,7 +3276,7 @@ async fn handle_client_message(
             let events_tx = state.session_events.clone();
             let state_for_cb = Arc::clone(state);
             let callback: crate::webrtc_bridge::FromWebRtcCallback = Arc::new(move |_sid, msg| {
-                use enzremote_webrtc_ipc::FromWebRtc;
+                use phone_link_webrtc_ipc::FromWebRtc;
                 match msg {
                     FromWebRtc::Offer { sdp } => {
                         if !crate::host_settings::allowed(
@@ -3416,7 +3416,7 @@ async fn handle_client_message(
                 );
                 let resized = tokio::task::spawn_blocking(move || {
                     let compositor =
-                        enzremote_webrtc_ipc::compositor::Compositor::for_instance(&instance)?;
+                        phone_link_webrtc_ipc::compositor::Compositor::for_instance(&instance)?;
                     compositor.command(
                         &format!("eval {eval_cmd}"),
                         std::time::Duration::from_secs(5),
@@ -3476,7 +3476,7 @@ async fn handle_client_message(
                 env_vars.push(("ENZREMOTE_VIDEO_MAX_KBPS", settings.video_max_kbps.to_string()));
             }
             let audio_id = session_id.clone();
-            if let Ok(Some(sink)) = tokio::task::spawn_blocking(move || enzremote_session::audio_sink(&audio_id)).await {
+            if let Ok(Some(sink)) = tokio::task::spawn_blocking(move || phone_link_session::audio_sink(&audio_id)).await {
                 env_vars.push(("ENZREMOTE_AUDIO_SINK", sink));
             }
             if let Ok(codec) = std::env::var("ENZREMOTE_VIDEO_CODEC") {
@@ -3730,7 +3730,7 @@ async fn handle_client_message(
                     app_alive: info.app_alive,
                     stream_alive: info.stream_alive,
                     command: match &info.state.manifest.source {
-                        enzremote_session::SessionSource::LaunchedApp { command } => {
+                        phone_link_session::SessionSource::LaunchedApp { command } => {
                             command.clone()
                         }
                         _ => Vec::new(),
@@ -3770,7 +3770,7 @@ async fn handle_client_message(
             let active_sessions = state.sessions.session_count() as u32;
             let active_connections = state.connection_count().await as u32;
             let server_uptime_secs = state.started_at.elapsed().as_secs();
-            tokio::task::spawn_blocking(enzremote_session::probe_capabilities)
+            tokio::task::spawn_blocking(phone_link_session::probe_capabilities)
                 .await
                 .map(|p| HostMessage::ProbeResult {
                     v: protocol::PROTOCOL_VERSION,
@@ -5227,7 +5227,7 @@ sock.close()
         )
         .unwrap();
         std::fs::set_permissions(&worker_script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let wrapper = dir.join("enzremote-webrtc-server");
+        let wrapper = dir.join("phone-link-webrtc-server");
         std::fs::write(
             &wrapper,
             format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", worker_script.display()),

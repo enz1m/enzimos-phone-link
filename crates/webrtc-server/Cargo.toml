@@ -1,5 +1,5 @@
 [package]
-name = "enzremote-webrtc-server"
+name = "phone-link-webrtc-server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,8 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-enzremote-control = { path = "../control" }
-enzremote-webrtc-ipc = { path = "../webrtc-ipc" }
+phone-link-control = { path = "../control" }
+phone-link-webrtc-ipc = { path = "../webrtc-ipc" }
 gst.workspace = true
 gst-webrtc.workspace = true
 gst-sdp.workspace = true

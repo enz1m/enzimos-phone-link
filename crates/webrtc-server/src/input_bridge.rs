@@ -1,7 +1,7 @@
 //! Forward WebRTC input to a libei worker. Set `ENZREMOTE_EIS_BROKER_FD`
 //! to the inherited broker fd and `ENZREMOTE_INPUT_EIS_HELPER` to the worker binary.
 
-use enzremote_control::ControlMessage;
+use phone_link_control::ControlMessage;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};

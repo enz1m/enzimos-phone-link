@@ -9,7 +9,7 @@ protocol=$compositor_root/vendor/Hyprland/protocols/wlr-screencopy-unstable-v1.x
 build_dir=$project_root/target/screencopy
 header=$build_dir/wlr-screencopy-unstable-v1-client-protocol.h
 code=$build_dir/wlr-screencopy-unstable-v1-protocol.c
-binary=$build_dir/enzremote-screencopy
+binary=$build_dir/phone-link-screencopy
 read -r -a wayland_flags <<<"$(pkg-config --cflags --libs wayland-client)"
 
 [[ -f "$protocol" ]] || {
@@ -22,6 +22,6 @@ wayland-scanner client-header "$protocol" "$header"
 wayland-scanner private-code "$protocol" "$code"
 cc -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -O2 \
     -I"$build_dir" \
-    "$project_root/tools/enzremote-screencopy.c" "$code" \
+    "$project_root/tools/phone-link-screencopy.c" "$code" \
     -o "$binary" "${wayland_flags[@]}" -lrt
 printf '%s\n' "$binary"

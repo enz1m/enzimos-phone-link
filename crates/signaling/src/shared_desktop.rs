@@ -1,4 +1,4 @@
-use enzremote_webrtc_ipc::compositor::{Compositor, Error as CompositorError};
+use phone_link_webrtc_ipc::compositor::{Compositor, Error as CompositorError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::os::unix::fs::MetadataExt;

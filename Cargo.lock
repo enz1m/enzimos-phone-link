@@ -1044,7 +1044,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-control"
+name = "phone-link-control"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1052,10 +1052,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-session"
+name = "phone-link-session"
 version = "0.1.0"
 dependencies = [
- "enzremote-webrtc-ipc",
+ "phone-link-webrtc-ipc",
  "nix 0.31.3",
  "serde",
  "serde_json",
@@ -1063,13 +1063,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-signaling"
+name = "phone-link-signaling"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "enzimos-phone-client",
- "enzremote-session",
- "enzremote-webrtc-ipc",
+ "phone-link-session",
+ "phone-link-webrtc-ipc",
  "enzui-security",
  "futures-util",
  "hostname",
@@ -1093,10 +1093,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-uplink"
+name = "phone-link-uplink"
 version = "0.1.0"
 dependencies = [
- "enzremote-webrtc-ipc",
+ "phone-link-webrtc-ipc",
  "enzui-core",
  "enzui-theme",
  "enzui-widgets",
@@ -1112,7 +1112,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-webrtc-ipc"
+name = "phone-link-webrtc-ipc"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1121,10 +1121,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-webrtc-loopback"
+name = "phone-link-webrtc-loopback"
 version = "0.1.0"
 dependencies = [
- "enzremote-control",
+ "phone-link-control",
  "gstreamer",
  "gstreamer-webrtc",
  "serde",
@@ -1132,11 +1132,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "enzremote-webrtc-server"
+name = "phone-link-webrtc-server"
 version = "0.1.0"
 dependencies = [
- "enzremote-control",
- "enzremote-webrtc-ipc",
+ "phone-link-control",
+ "phone-link-webrtc-ipc",
  "evdev",
  "gstreamer",
  "gstreamer-rtp",

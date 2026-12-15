@@ -7,14 +7,14 @@ class InstalledHost(unittest.TestCase):
         unit=configparser.ConfigParser(interpolation=None);unit.read(BASE/'enzimos-phone-link.service')
         self.assertNotIn('enzremote-host.service',unit.get('Unit','Conflicts',fallback='').split())
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);control=root/'systemctl';host=root/'enzremote-signaling'
+            root=Path(directory);control=root/'systemctl';host=root/'phone-link-signaling'
             control.write_text('#!/usr/bin/bash\nexit "$QA_LEGACY_STATUS"\n');control.chmod(0o755)
             host.write_text('#!/usr/bin/python3\nimport json,os\nprint(json.dumps({key:os.environ.get(key) for key in os.environ if key.startswith("ENZREMOTE_")}))\n');host.chmod(0o755)
             base=['bwrap','--unshare-all','--die-with-parent','--new-session','--clearenv',
                 '--dir','/usr','--ro-bind','/usr/bin','/usr/bin','--ro-bind','/usr/lib','/usr/lib',
                 '--symlink','usr/bin','/bin','--symlink','usr/lib','/lib','--symlink','usr/lib','/lib64',
                 '--dev','/dev','--proc','/proc','--dir','/usr/libexec/enzimos-phone-link',
-                '--ro-bind',str(control),'/usr/bin/systemctl','--ro-bind',str(host),'/usr/libexec/enzimos-phone-link/enzremote-signaling',
+                '--ro-bind',str(control),'/usr/bin/systemctl','--ro-bind',str(host),'/usr/libexec/enzimos-phone-link/phone-link-signaling',
                 '--ro-bind',str(BASE/'start-host'),'/start-host','--setenv','PATH','/usr/bin:/bin',
                 '--setenv','ENZREMOTE_TLS','off','--setenv','ENZREMOTE_ALLOW_LEGACY_COMMANDS','1',
                 '--setenv','ENZREMOTE_ALLOW_ANONYMOUS_LOOPBACK','1','--setenv','ENZREMOTE_ALLOW_LAN_PLAINTEXT','1',

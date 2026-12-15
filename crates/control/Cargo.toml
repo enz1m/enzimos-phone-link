@@ -1,5 +1,5 @@
 [package]
-name = "enzremote-control"
+name = "phone-link-control"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

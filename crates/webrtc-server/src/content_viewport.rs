@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use enzremote_webrtc_ipc::compositor::{Compositor, Error as CompositorError};
+use phone_link_webrtc_ipc::compositor::{Compositor, Error as CompositorError};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(500);
 

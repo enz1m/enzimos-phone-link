@@ -2,7 +2,7 @@
 //!
 //! ## Flow
 //!
-//! 1. Host generates a one-time pairing token via `enzremote-signaling pair`
+//! 1. Host generates a one-time pairing token via `phone-link-signaling pair`
 //! 2. Token is encoded in a QR code and scanned by the Android client
 //! 3. Client sends `Hello` with the one-time token
 //! 4. Server validates and consumes the token (single use)

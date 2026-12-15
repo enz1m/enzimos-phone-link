@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! enzremote-webrtc-server library: IPC protocol types, input bridge,
+//! phone-link-webrtc-server library: IPC protocol types, input bridge,
 //! and pipeline construction for the per-session WebRTC process.
 //!
 //! The `ipc` module defines the message types exchanged between the

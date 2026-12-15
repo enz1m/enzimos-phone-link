@@ -14,7 +14,7 @@
 //! # Usage
 //!
 //! ```
-//! use enzremote_control::{parse_control_message, ControlMessage, TouchPhase};
+//! use phone_link_control::{parse_control_message, ControlMessage, TouchPhase};
 //!
 //! let msg = parse_control_message(r#"{"v":1,"type":"key","code":30,"pressed":true}"#).unwrap();
 //! assert!(matches!(msg, ControlMessage::Key { code: 30, pressed: true, .. }));

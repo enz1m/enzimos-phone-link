@@ -15,10 +15,10 @@ fi
 export ENZREMOTE_COMPOSITOR_HELPER="${ENZREMOTE_COMPOSITOR_HELPER:-/usr/share/enzui/enzui-hypr}"
 export ENZREMOTE_COMPOSITOR_BUILD_DIR="${ENZREMOTE_COMPOSITOR_BUILD_DIR:-/usr/lib/enzui/compositor}"
 export ENZREMOTE_ICED_APPS_DIR="${ENZREMOTE_ICED_APPS_DIR:-/usr/lib/enzui/apps}"
-export ENZREMOTE_WEBRTC_HELPER="$helpers/enzremote-webrtc-server"
-export ENZREMOTE_INPUT_WL_HELPER="$helpers/enzremote-input-wl"
-export ENZREMOTE_SCREENCOPY_HELPER="$helpers/enzremote-screencopy"
-export ENZREMOTE_UPLINK_HELPER="$helpers/enzremote-uplink"
+export ENZREMOTE_WEBRTC_HELPER="$helpers/phone-link-webrtc-server"
+export ENZREMOTE_INPUT_WL_HELPER="$helpers/phone-link-input-wl"
+export ENZREMOTE_SCREENCOPY_HELPER="$helpers/phone-link-screencopy"
+export ENZREMOTE_UPLINK_HELPER="$helpers/phone-link-uplink"
 export ENZREMOTE_PORTAL_HELPER="$helpers/portal-session-helper"
 export ENZREMOTE_DESKTOP_INPUT_HELPER="$helpers/desktop-input"
 export ENZREMOTE_WINDOW_SNAPSHOT_HELPER=/usr/lib/enzui/bin/window-snapshot
@@ -32,4 +32,4 @@ export ENZREMOTE_ALLOW_LEGACY_COMMANDS=0
 export ENZREMOTE_TLS=on
 if [[ -n ${ENZUI_HYPR_RUNROOT:-} ]]; then export ENZREMOTE_DESKTOP_RUNROOT="$ENZUI_HYPR_RUNROOT"; fi
 if [[ -n ${ENZUI_DESKTOP_ROOT:-} ]]; then export ENZREMOTE_DESKTOP_ROOT="$ENZUI_DESKTOP_ROOT"; fi
-exec "$helpers/enzremote-signaling" serve
+exec "$helpers/phone-link-signaling" serve

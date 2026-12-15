@@ -1,5 +1,5 @@
 /**
- * enzremote-input-wl: Wayland-native input worker.
+ * phone-link-input-wl: Wayland-native input worker.
  *
  * Persistent process that reads input commands from stdin and injects
  * them into a Wayland compositor using zwlr_virtual_pointer_v1 and
@@ -9,7 +9,7 @@
  * binds absolute pointer mapping to one advertised output and fails if absent.
  *
  * Protocol: line-delimited commands on stdin, "OK\n" response on stdout.
- * Same format as enzremote-input-eis for compatibility with InputBridge.
+ * Same format as phone-link-input-eis for compatibility with InputBridge.
  *
  * Commands:
  *   pointer <x> <y> <click>     - absolute pointer move (+ optional click)
@@ -521,7 +521,7 @@ int main(int argc, char **argv) {
         viewport_height = (uint32_t)atoi(argv[2]);
     }
     if (viewport_width == 0 || viewport_height == 0) {
-        fprintf(stderr, "usage: enzremote-input-wl [WIDTH HEIGHT]\n");
+        fprintf(stderr, "usage: phone-link-input-wl [WIDTH HEIGHT]\n");
         return 2;
     }
 

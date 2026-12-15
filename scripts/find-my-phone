@@ -8,4 +8,4 @@ if [[ -f "$env_file" ]]; then
     value="$(sed -n 's/^ENZREMOTE_BUILD_PROFILE=//p' "$env_file" | tail -1 | tr -d '"')"
     profile="${value:-debug}"
 fi
-exec "$root/target/$profile/enzremote-signaling" ring --notify "$@"
+exec "$root/target/$profile/phone-link-signaling" ring --notify "$@"

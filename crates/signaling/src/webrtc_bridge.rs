@@ -1,10 +1,10 @@
 //! Bridge between the signaling server and per-session WebRTC pipeline
 //! processes. Manages launching, IPC communication, and lifecycle of
-//! `enzremote-webrtc-server` child processes.
+//! `phone-link-webrtc-server` child processes.
 //!
 //! Each active streaming session gets its own WebRTC server process that
 //! communicates with the signaling server over a Unix domain socket using
-//! the `enzremote-webrtc-ipc` protocol.
+//! the `phone-link-webrtc-ipc` protocol.
 //!
 //! # Lifecycle
 //!
@@ -17,7 +17,7 @@
 //!    graceful exit before escalating to `kill()`.
 //! 6. Socket files are cleaned up on stop or crash.
 
-use enzremote_webrtc_ipc::{
+use phone_link_webrtc_ipc::{
     FromWebRtc, MAX_IPC_MESSAGE_SIZE, ToWebRtc, parse_from_webrtc, serialize_message,
 };
 use std::collections::HashMap;
@@ -39,7 +39,7 @@ const IPC_WRITE_TIMEOUT_SECS: u64 = 5;
 pub struct WebRtcBridge {
     /// Active WebRTC processes, keyed by session ID.
     sessions: Arc<Mutex<HashMap<String, SessionSlot>>>,
-    /// Path to the `enzremote-webrtc-server` binary.
+    /// Path to the `phone-link-webrtc-server` binary.
     binary_path: PathBuf,
     /// Base directory for IPC sockets.
     socket_dir: PathBuf,
@@ -94,7 +94,7 @@ impl WebRtcBridge {
 
     /// Create a new bridge.
     ///
-    /// `binary_path` is the path to `enzremote-webrtc-server`.
+    /// `binary_path` is the path to `phone-link-webrtc-server`.
     /// `socket_dir` is a directory for IPC sockets (created automatically
     /// with 0700 permissions if it does not exist).
     pub fn new(binary_path: PathBuf, socket_dir: PathBuf) -> Self {
@@ -134,7 +134,7 @@ impl WebRtcBridge {
 
     /// Find the webrtc-server binary, searching common locations.
     pub fn find_binary() -> Option<PathBuf> {
-        let path = enzremote_webrtc_ipc::layout::helper("ENZREMOTE_WEBRTC_HELPER", "enzremote-webrtc-server");
+        let path = phone_link_webrtc_ipc::layout::helper("ENZREMOTE_WEBRTC_HELPER", "phone-link-webrtc-server");
         path.is_file().then_some(path)
     }
 
@@ -649,7 +649,7 @@ impl WebRtcBridge {
 mod tests {
     use super::*;
 
-    /// Create a Python mock of enzremote-webrtc-server that:
+    /// Create a Python mock of phone-link-webrtc-server that:
     /// 1. Binds a Unix socket at argv[1]
     /// 2. Prints "READY <path>" on stdout
     /// 3. Accepts one connection
@@ -663,7 +663,7 @@ mod tests {
         std::fs::write(
             &script,
             r#"#!/usr/bin/env python3
-"""Mock enzremote-webrtc-server for integration testing."""
+"""Mock phone-link-webrtc-server for integration testing."""
 import json, os, socket, sys
 
 socket_path = sys.argv[1]
@@ -744,7 +744,7 @@ except FileNotFoundError:
 
         // Use python3 to run the script (the bridge launches the binary directly,
         // so we wrap it with a shell script that invokes python3).
-        let wrapper = test_dir.join("enzremote-webrtc-server");
+        let wrapper = test_dir.join("phone-link-webrtc-server");
         std::fs::write(
             &wrapper,
             format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock_script.display()),
@@ -772,11 +772,11 @@ except FileNotFoundError:
         let callback: FromWebRtcCallback = Arc::new(move |session_id, msg| {
             assert_eq!(session_id, "test-session");
             match msg {
-                enzremote_webrtc_ipc::FromWebRtc::Offer { sdp } => {
+                phone_link_webrtc_ipc::FromWebRtc::Offer { sdp } => {
                     assert!(sdp.contains("v=0"), "offer should contain SDP");
                     oc.fetch_add(1, Ordering::Relaxed);
                 }
-                enzremote_webrtc_ipc::FromWebRtc::Ice {
+                phone_link_webrtc_ipc::FromWebRtc::Ice {
                     candidate,
                     sdp_m_line_index,
                 } => {
@@ -787,7 +787,7 @@ except FileNotFoundError:
                     assert_eq!(sdp_m_line_index, 0);
                     ic.fetch_add(1, Ordering::Relaxed);
                 }
-                enzremote_webrtc_ipc::FromWebRtc::Connected => {
+                phone_link_webrtc_ipc::FromWebRtc::Connected => {
                     cc.fetch_add(1, Ordering::Relaxed);
                     notifier.notify_one();
                 }
@@ -854,7 +854,7 @@ except FileNotFoundError:
         let _ = std::fs::create_dir_all(&test_dir);
         let mock_script = write_mock_webrtc_server(&test_dir);
 
-        let wrapper = test_dir.join("enzremote-webrtc-server");
+        let wrapper = test_dir.join("phone-link-webrtc-server");
         std::fs::write(
             &wrapper,
             format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock_script.display()),
@@ -1003,7 +1003,7 @@ sys.exit(1)
         let _ = std::fs::create_dir_all(&test_dir);
         let mock_script = write_crashing_mock(&test_dir);
 
-        let wrapper = test_dir.join("enzremote-webrtc-server");
+        let wrapper = test_dir.join("phone-link-webrtc-server");
         std::fs::write(
             &wrapper,
             format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock_script.display()),
@@ -1024,7 +1024,7 @@ sys.exit(1)
         let en = error_notifier.clone();
         let callback: FromWebRtcCallback = Arc::new(move |session_id, msg| {
             assert_eq!(session_id, "crash-test");
-            if let enzremote_webrtc_ipc::FromWebRtc::Error { reason } = msg {
+            if let phone_link_webrtc_ipc::FromWebRtc::Error { reason } = msg {
                 assert!(
                     reason.contains("exited"),
                     "error should mention exit: {reason}"

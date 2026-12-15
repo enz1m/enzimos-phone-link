@@ -2,7 +2,7 @@
 //!
 //! A phone that is not yet paired sends `pair_request`. The host keeps the
 //! request pending until a person approves it on the computer, through a
-//! desktop notification action or `enzremote-signaling approve`. Requests are
+//! desktop notification action or `phone-link-signaling approve`. Requests are
 //! bounded in number, time out, and are cancelled when the phone disconnects.
 
 use std::collections::HashMap;
@@ -53,7 +53,7 @@ pub struct Approvals {
 pub enum PromptMode {
     /// Desktop notification with Pair/Decline actions (`notify-send --wait`).
     Notification,
-    /// CLI only (`enzremote-signaling approve`).
+    /// CLI only (`phone-link-signaling approve`).
     None,
 }
 

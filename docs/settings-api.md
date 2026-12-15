@@ -1,6 +1,6 @@
 # Host settings API (for the enzUI Settings app)
 
-The running host (`enzremote-signaling serve`, user unit
+The running host (`phone-link-signaling serve`, user unit
 `enzimos-phone-link.service`)
 answers JSON on a Unix socket: `$XDG_RUNTIME_DIR/enzremote/control.sock`
 (override `ENZREMOTE_CONTROL_SOCKET`). Mode 0600, same-UID peers only. Each

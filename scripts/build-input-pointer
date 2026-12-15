@@ -7,7 +7,7 @@ protocol=$compositor_root/vendor/Hyprland/protocols/wlr-virtual-pointer-unstable
 build_dir=$project_root/target/input-pointer
 header=$build_dir/wlr-virtual-pointer-unstable-v1-client-protocol.h
 code=$build_dir/wlr-virtual-pointer-unstable-v1-protocol.c
-binary=$build_dir/enzremote-input-pointer
+binary=$build_dir/phone-link-input-pointer
 read -r -a wayland_flags <<<"$(pkg-config --cflags --libs wayland-client)"
 
 [[ -f "$protocol" ]] || {
@@ -20,7 +20,7 @@ wayland-scanner client-header "$protocol" "$header"
 wayland-scanner private-code "$protocol" "$code"
 cc -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror \
     -I"$build_dir" \
-    "$project_root/tools/enzremote-input-pointer.c" "$code" \
+    "$project_root/tools/phone-link-input-pointer.c" "$code" \
     -o "$binary" "${wayland_flags[@]}"
 
 printf '%s\n' "$binary"

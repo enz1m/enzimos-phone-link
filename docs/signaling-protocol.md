@@ -38,7 +38,7 @@ An unpaired phone sends `pair_request` instead of `hello`:
 
 The host replies `pair_pending` (`host_id`, `host_name`, `host_nonce`,
 `timeout_secs`) and asks a person on the computer to approve it — a desktop
-notification with Pair/Decline actions, or `enzremote-signaling approve <code>`.
+notification with Pair/Decline actions, or `phone-link-signaling approve <code>`.
 Both sides display a six-digit code:
 
 ```
@@ -52,7 +52,7 @@ acceptance the same connection continues with `hello` using that token. A
 decline starts a 30-second per-address cooldown; at most three requests wait
 at once and each times out after 120 seconds or when the phone disconnects.
 
-A host-displayed QR code (`enzremote-signaling pair`) carries a one-time
+A host-displayed QR code (`phone-link-signaling pair`) carries a one-time
 `token`. Sending it as `pair_request.pairing_token` approves without a prompt.
 QR payload (`v:2`): `id`, `name`, `host`, `addrs`, `port`, `token`, `tls`, `fp`.
 
@@ -61,7 +61,7 @@ revoked, belongs to another device, or has no verified certificate pin for the
 host's TLS identity; clients should offer to pair again rather than retrying.
 Authenticated clients may send `{"type":"unpair","v":1}`; the
 host revokes the credential and replies `unpaired` before closing. Host-side
-`enzremote-signaling unpair <device-id>` sends `unpaired` to a connected phone.
+`phone-link-signaling unpair <device-id>` sends `unpaired` to a connected phone.
 
 Host CLI (talks to the running server over `$XDG_RUNTIME_DIR/enzremote/control.sock`,
 same-UID only): `pair [--json]`, `pending`, `approve [CODE]`, `decline [CODE]`,
@@ -435,7 +435,7 @@ the size and SHA-256 match; names are reduced to a plain file name. Any error
 returns `file_error` and deletes the part file, as does a disconnect. The
 computer shows a notification with Open / Show in Folder.
 
-Computer to phone (`enzremote-signaling send [--device ID] FILE…`, the "Send to
+Computer to phone (`phone-link-signaling send [--device ID] FILE…`, the "Send to
 Phone" file-manager entry): the host pushes
 `{"type":"file_offer",…,"sha256":"<hex>"}`; the phone pulls pieces with
 `{"type":"file_pull","transfer_id":…,"offset":N}` → `file_data`
@@ -477,9 +477,9 @@ update, closed when removed on the phone). Choosing a button pushes
 add `"text"` from the server's inline reply (KDE) or a reply dialog (GNOME).
 Dismissing on the computer pushes `notification_dismiss`. A phone's
 notifications close when it disconnects. Battery appears in
-`enzremote-signaling devices`; at 15 % and not charging the computer warns once.
+`phone-link-signaling devices`; at 15 % and not charging the computer warns once.
 
-Find my phone: `enzremote-signaling ring [--device ID] [--stop]` (and the
+Find my phone: `phone-link-signaling ring [--device ID] [--stop]` (and the
 "Find My Phone" launcher entry) pushes `{"type":"ring","v":1,"ringing":true}`.
 Android rings at alarm volume with a full-screen "Found it" screen; iOS plays an
 alarm while the app is open. The Android notification listener keeps computer
@@ -502,7 +502,7 @@ message rate limit) drives the computer's own desktop: `{"kind":"move","dx","dy"
 `{"kind":"click","button"}`, `{"kind":"scroll","dx","dy","stop"}` (smooth pixels),
 `{"kind":"key","code":<evdev>,"pressed"}`, `{"kind":"text","text"}`. GNOME uses
 Mutter's RemoteDesktop session (closed after 60 s idle or on disconnect);
-wlroots/Hyprland uses the `enzremote-input-wl` virtual pointer/keyboard helper.
+wlroots/Hyprland uses the `phone-link-input-wl` virtual pointer/keyboard helper.
 Answered with `ack`, or `error` when no backend is available.
 
 ## Second display
@@ -542,7 +542,7 @@ scrolls (`pointer` + `scroll`).
 
 The reverse direction: the phone sends video and the computer receives it.
 `{"type":"uplink_start","v":1,"uplink_id":"…","kind":"screen|camera","sdp":<send-only video offer>}`
-spawns the `enzremote-uplink` receiver (GStreamer webrtcbin; path from
+spawns the `phone-link-uplink` receiver (GStreamer webrtcbin; path from
 `ENZREMOTE_UPLINK_HELPER`) and is answered with `uplink_answer` (`sdp`).
 Trickle ICE flows both ways as `uplink_ice` (`candidate`, `sdp_m_line_index`).
 

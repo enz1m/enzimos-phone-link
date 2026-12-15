@@ -1,7 +1,7 @@
 use crate::desktop_lease::{DesktopAppSession, DesktopSession};
 use crate::protocol::SessionInfo;
 use crate::shared_desktop::DesktopTarget;
-use enzremote_session::{
+use phone_link_session::{
     Inspection, MediaPreferences, Permissions, SCHEMA_VERSION, SessionManifest, SessionSource,
     Viewport, create_session, default_helper, inspect_session, resize_session_full, resume_session,
     stop_session, stop_stream,
@@ -404,7 +404,7 @@ impl SessionManager {
 
     /// Create a demo session that is registered in the session manager but
     /// does **not** launch a compositor or application. This allows
-    /// `stream_start` to work with `enzremote-webrtc-server`'s built-in
+    /// `stream_start` to work with `phone-link-webrtc-server`'s built-in
     /// `videotestsrc` pattern for end-to-end testing without a real desktop
     /// session.
     ///
@@ -819,8 +819,8 @@ impl SessionManager {
                         height: 0,
                         active: false,
                         uptime_secs,
-                        scale: enzremote_session::default_scale(),
-                        refresh_hz: enzremote_session::default_refresh_hz(),
+                        scale: phone_link_session::default_scale(),
+                        refresh_hz: phone_link_session::default_refresh_hz(),
                         owner_device_id,
                         negotiation_state,
                         app_id: None,

@@ -1,5 +1,5 @@
 [package]
-name = "enzremote-signaling"
+name = "phone-link-signaling"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,8 +13,8 @@ tls = ["tokio-rustls", "rcgen"]
 [dependencies]
 enzimos-phone-client = { path = "../host-client" }
 enzui-security.workspace = true
-enzremote-session = { path = "../sessiond" }
-enzremote-webrtc-ipc = { path = "../webrtc-ipc" }
+phone-link-session = { path = "../sessiond" }
+phone-link-webrtc-ipc = { path = "../webrtc-ipc" }
 hostname = "0.4"
 nix = { version = "0.31", features = ["fs", "user"] }
 mdns-sd = "0.20"

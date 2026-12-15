@@ -1,5 +1,5 @@
 use crate::shared_desktop::DesktopTarget;
-use enzremote_session::{
+use phone_link_session::{
     CaptureEndpoint, Inspection, LifecycleStatus, MediaPreferences, Permissions, SCHEMA_VERSION,
     SessionManifest, SessionSource, SessionState, Viewport,
 };

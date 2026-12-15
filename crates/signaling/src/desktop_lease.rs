@@ -1,5 +1,5 @@
 use crate::shared_desktop::{DesktopConnection, DesktopTarget};
-use enzremote_session::Viewport;
+use phone_link_session::Viewport;
 use serde_json::{Value, json};
 use std::process::Stdio;
 use std::path::PathBuf;
@@ -68,7 +68,7 @@ impl DesktopSession {
             Self::Mirror(desktop) => desktop.is_active().await,
         }
     }
-    pub async fn inspection(&mut self, id: &str) -> Result<enzremote_session::Inspection, String> {
+    pub async fn inspection(&mut self, id: &str) -> Result<phone_link_session::Inspection, String> {
         match self {
             Self::App(app) => app.inspection(id).await,
             Self::Mirror(desktop) => desktop.inspection(id).await,
@@ -263,8 +263,8 @@ impl DesktopAppSession {
     pub async fn inspection(
         &mut self,
         session_id: &str,
-    ) -> Result<enzremote_session::Inspection, String> {
-        use enzremote_session::{
+    ) -> Result<phone_link_session::Inspection, String> {
+        use phone_link_session::{
             CaptureEndpoint, Inspection, LifecycleStatus, MediaPreferences, Permissions,
             SCHEMA_VERSION, SessionManifest, SessionSource, SessionState,
         };
@@ -314,7 +314,7 @@ impl DesktopAppSession {
 
     pub fn worker_environment(&self) -> Result<Vec<(&'static str, String)>, String> {
         let lease = self.active.as_ref().ok_or("Desktop lease is not active")?;
-        let helper = enzremote_webrtc_ipc::layout::helper("ENZREMOTE_DESKTOP_INPUT_HELPER", "desktop-input");
+        let helper = phone_link_webrtc_ipc::layout::helper("ENZREMOTE_DESKTOP_INPUT_HELPER", "desktop-input");
         if !helper.is_absolute() || !helper.is_file() { return Err("Desktop input helper is unavailable".into()); }
         Ok(vec![
             (

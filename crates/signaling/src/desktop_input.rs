@@ -4,7 +4,7 @@
 //! GNOME: Mutter's `org.gnome.Mutter.RemoteDesktop` session (what
 //! gnome-remote-desktop uses; GNOME shows its remote-control indicator while
 //! a session is open, so it closes after a minute without input).
-//! wlroots / Hyprland (enzimOS): the `enzremote-input-wl` helper with the
+//! wlroots / Hyprland (enzimOS): the `phone-link-input-wl` helper with the
 //! virtual pointer and keyboard protocols on the desktop's Wayland display.
 
 use std::sync::Arc;

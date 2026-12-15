@@ -2,7 +2,7 @@
 //! Borrowed seats require the Unicode-capable worker: `wtype` would inject into
 //! the desktop's physical seat instead of the leased application.
 
-use enzremote_control::ControlMessage;
+use phone_link_control::ControlMessage;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -73,7 +73,7 @@ impl WaylandInputBridge {
             .or_else(|| {
                 let exe = std::env::current_exe().ok()?;
                 let dir = exe.parent()?;
-                let candidate = dir.parent()?.join("input-wl").join("enzremote-input-wl");
+                let candidate = dir.parent()?.join("input-wl").join("phone-link-input-wl");
                 if candidate.is_file() {
                     Some(candidate)
                 } else {

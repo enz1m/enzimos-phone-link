@@ -1,7 +1,7 @@
-//! enzremote-uplink: receive a phone's video for enzimOS Remote.
+//! phone-link-uplink: receive a phone's video for enzimOS Remote.
 //!
-//!   enzremote-uplink --mode view --title "Phone"    window mirroring the phone
-//!   enzremote-uplink --mode camera --title "Phone"  PipeWire camera for other apps
+//!   phone-link-uplink --mode view --title "Phone"    window mirroring the phone
+//!   phone-link-uplink --mode camera --title "Phone"  PipeWire camera for other apps
 //!
 //! JSON lines on stdin: `{"type":"offer","sdp"}`, `{"type":"ice","candidate","mline"}`,
 //! `{"type":"stop"}`. On stdout: `{"type":"answer","sdp"}`, `{"type":"ice",…}`,
@@ -255,11 +255,11 @@ fn restrict_ice_interfaces(webrtc: &gst::Element) {
     let ice = webrtc.property::<gst_webrtc::WebRTCICE>("ice-agent");
     ice.set_property(
         "min-rtp-port",
-        enzremote_webrtc_ipc::layout::MEDIA_PORT_FIRST,
+        phone_link_webrtc_ipc::layout::MEDIA_PORT_FIRST,
     );
     ice.set_property(
         "max-rtp-port",
-        enzremote_webrtc_ipc::layout::MEDIA_PORT_LAST,
+        phone_link_webrtc_ipc::layout::MEDIA_PORT_LAST,
     );
     if ice.find_property("ice-tcp").is_some() {
         ice.set_property("ice-tcp", false);

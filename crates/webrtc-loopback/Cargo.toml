@@ -1,5 +1,5 @@
 [package]
-name = "enzremote-webrtc-loopback"
+name = "phone-link-webrtc-loopback"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-enzremote-control = { path = "../control" }
+phone-link-control = { path = "../control" }
 gst.workspace = true
 gst-webrtc.workspace = true
 serde.workspace = true

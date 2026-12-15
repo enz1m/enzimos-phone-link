@@ -8,7 +8,7 @@
 
 mod latency;
 
-use enzremote_control::{CONTROL_MESSAGES, ControlMessage, parse_control_message};
+use phone_link_control::{CONTROL_MESSAGES, ControlMessage, parse_control_message};
 use gst::prelude::*;
 use latency::{LatencyRing, LatencySummary, compute_latency_summary};
 use std::env;
@@ -29,7 +29,7 @@ struct InputBridge {
     worker: Mutex<Option<InputWorker>>,
 }
 
-/// A running `enzremote-input-eis` child process with piped I/O.
+/// A running `phone-link-input-eis` child process with piped I/O.
 struct InputWorker {
     child: Child,
     stdin: ChildStdin,
@@ -757,7 +757,7 @@ fn video_source_from_args() -> Result<(String, String, bool), Box<dyn Error>> {
             ))
         }
         Some(argument) => Err(format!(
-            "unknown argument: {argument}\nusage: enzremote-webrtc-loopback \
+            "unknown argument: {argument}\nusage: phone-link-webrtc-loopback \
              [--pipewire-target SERIAL | --pipewire-fd FD --pipewire-node NODE_ID]"
         )
         .into()),

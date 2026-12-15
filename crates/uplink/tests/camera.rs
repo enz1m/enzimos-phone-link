@@ -67,7 +67,7 @@ fn native_camera_delivers_generated_video_to_a_private_pipewire_consumer() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    let mut command = Command::new(env!("CARGO_BIN_EXE_enzremote-uplink"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_phone-link-uplink"));
     pipewire(&mut command, runtime);
     let mut receiver = Process(
         command

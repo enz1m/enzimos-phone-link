@@ -573,7 +573,7 @@ int main(int argc, char **argv) {
     if (!((argc == 4) || (pointer_only && (argc == 5 || click))) ||
         parse_coordinate(argv[2], &x) < 0 || parse_coordinate(argv[3], &y) < 0) {
         fprintf(stderr,
-                "usage: enzremote-input-eis SOCKET X Y [--pointer [--click]]\n");
+                "usage: phone-link-input-eis SOCKET X Y [--pointer [--click]]\n");
         return 2;
     }
 

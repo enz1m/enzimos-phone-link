@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
-//! enzremote-signaling: WebSocket-based session control and WebRTC signaling server.
+//! phone-link-signaling: WebSocket-based session control and WebRTC signaling server.
 //!
 //! Subcommands: `serve` (WebSocket server), `discover` (mDNS browse),
 //! `status` (connectivity check), and `settings` (native Phone Link preferences).
 
-use enzremote_signaling::discovery;
-use enzremote_signaling::server::{ServerConfig, ServerState, run};
+use phone_link_signaling::discovery;
+use phone_link_signaling::server::{ServerConfig, ServerState, run};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -47,14 +47,14 @@ async fn main() -> ExitCode {
         }
         Some("version" | "-V" | "--version") => {
             println!(
-                "enzremote-signaling {} (protocol v{})",
+                "phone-link-signaling {} (protocol v{})",
                 env!("CARGO_PKG_VERSION"),
-                enzremote_signaling::protocol::PROTOCOL_VERSION
+                phone_link_signaling::protocol::PROTOCOL_VERSION
             );
             ExitCode::SUCCESS
         }
         Some("apps") => {
-            let catalog = enzremote_signaling::launcher::catalog();
+            let catalog = phone_link_signaling::launcher::catalog();
             for app in &catalog.apps {
                 println!(
                     "{:<40} {:<7} {} {}",
@@ -77,7 +77,7 @@ async fn main() -> ExitCode {
         Some("unpair") => match args.next() {
             Some(device_id) => unpair(device_id).await,
             None => {
-                eprintln!("usage: enzremote-signaling unpair <device-id>   (see `devices`)");
+                eprintln!("usage: phone-link-signaling unpair <device-id>   (see `devices`)");
                 ExitCode::FAILURE
             }
         },
@@ -89,7 +89,7 @@ async fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            match enzremote_session::eis_broker::run_eis_broker(&socket) {
+            match phone_link_session::eis_broker::run_eis_broker(&socket) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("eis-broker error: {e}");
@@ -99,7 +99,7 @@ async fn main() -> ExitCode {
         }
         Some("help" | "-h" | "--help") => {
             let mut help = String::from(
-                "Usage: enzremote-signaling [COMMAND]\n\n\
+                "Usage: phone-link-signaling [COMMAND]\n\n\
                  Commands:\n  \
                    serve      Start the signaling server (default)\n  \
                    pair [--json]  Show a one-time pairing QR code (running server)\n  \
@@ -199,7 +199,7 @@ async fn serve() -> ExitCode {
         ) {
             (Ok(cert), Ok(key)) => {
                 eprintln!("TLS enabled: cert={cert}, key={key}");
-                Some(enzremote_signaling::tls::TlsConfig {
+                Some(phone_link_signaling::tls::TlsConfig {
                     cert_path: cert,
                     key_path: key,
                 })
@@ -210,13 +210,13 @@ async fn serve() -> ExitCode {
             }
             _ if std::env::var("ENZREMOTE_TLS").as_deref() == Ok("off") => None,
             _ => {
-                let Some(dir) = enzremote_signaling::identity::data_dir() else {
+                let Some(dir) = phone_link_signaling::identity::data_dir() else {
                     eprintln!(
                         "error: no data directory for the TLS identity; set ENZREMOTE_DATA_DIR or ENZREMOTE_TLS=off"
                     );
                     return ExitCode::FAILURE;
                 };
-                match enzremote_signaling::tls::ensure_self_signed(&dir.join("tls"), &hostname) {
+                match phone_link_signaling::tls::ensure_self_signed(&dir.join("tls"), &hostname) {
                     Ok(tls) => Some(tls),
                     Err(error) => {
                         eprintln!("error: {error}");
@@ -263,16 +263,16 @@ async fn serve() -> ExitCode {
             .cert_fingerprint()
             .map_or("off".to_string(), |fp| format!("sha256:{}…", &fp[..16]))
     );
-    enzremote_signaling::control::spawn(
+    phone_link_signaling::control::spawn(
         state.clone(),
-        &enzremote_signaling::identity::control_socket_path(),
+        &phone_link_signaling::identity::control_socket_path(),
     );
     state.start_clipboard();
     state.start_phone_features();
     // Sessions do not survive a host restart; drop their audio sinks.
-    tokio::task::spawn_blocking(enzremote_session::cleanup_audio_sinks);
+    tokio::task::spawn_blocking(phone_link_session::cleanup_audio_sinks);
 
-    let _mdns = if std::env::var("ENZREMOTE_NO_MDNS").is_err() && enzremote_signaling::host_settings::current().discoverable {
+    let _mdns = if std::env::var("ENZREMOTE_NO_MDNS").is_err() && phone_link_signaling::host_settings::current().discoverable {
         let advertised = discovery::AdvertisedIdentity {
             host_id: state.identity().id.clone(),
             name: state.identity().name.clone(),
@@ -331,7 +331,7 @@ async fn serve() -> ExitCode {
 }
 
 async fn status(addr: &str) -> ExitCode {
-    use enzremote_signaling::protocol::{self, HostMessage};
+    use phone_link_signaling::protocol::{self, HostMessage};
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
@@ -510,10 +510,10 @@ fn env_flag(name: &str, default: bool) -> bool {
 }
 
 async fn control(
-    request: enzremote_signaling::control::ControlRequest,
+    request: phone_link_signaling::control::ControlRequest,
 ) -> Result<serde_json::Value, ExitCode> {
-    let path = enzremote_signaling::identity::control_socket_path();
-    match enzremote_signaling::control::request(&path, &request).await {
+    let path = phone_link_signaling::identity::control_socket_path();
+    match phone_link_signaling::control::request(&path, &request).await {
         Ok(value) if value["ok"].as_bool() == Some(true) => Ok(value),
         Ok(value) => {
             eprintln!(
@@ -563,7 +563,7 @@ fn render_qr(data: &str) -> Option<String> {
 
 async fn pair() -> ExitCode {
     let json_only = std::env::args().any(|a| a == "--json");
-    let value = match control(enzremote_signaling::control::ControlRequest::PairCode).await {
+    let value = match control(phone_link_signaling::control::ControlRequest::PairCode).await {
         Ok(value) => value,
         Err(code) => return code,
     };
@@ -589,7 +589,7 @@ async fn pair() -> ExitCode {
 }
 
 async fn pending() -> ExitCode {
-    let value = match control(enzremote_signaling::control::ControlRequest::Pending).await {
+    let value = match control(phone_link_signaling::control::ControlRequest::Pending).await {
         Ok(value) => value,
         Err(code) => return code,
     };
@@ -610,7 +610,7 @@ async fn pending() -> ExitCode {
 }
 
 async fn resolve_pending(target: String, accept: bool) -> ExitCode {
-    use enzremote_signaling::control::ControlRequest;
+    use phone_link_signaling::control::ControlRequest;
     let request = if accept {
         ControlRequest::Approve { target }
     } else {
@@ -641,14 +641,14 @@ async fn ring(args: Vec<String>) -> ExitCode {
             "--stop" => stop = true,
             "--notify" => notify = true,
             other => {
-                eprintln!("usage: enzremote-signaling ring [--device ID] [--stop]   (unknown {other})");
+                eprintln!("usage: phone-link-signaling ring [--device ID] [--stop]   (unknown {other})");
                 return ExitCode::FAILURE;
             }
         }
     }
-    let request = enzremote_signaling::control::ControlRequest::Ring { device_id, stop };
-    let path = enzremote_signaling::identity::control_socket_path();
-    let (ok, message) = match enzremote_signaling::control::request(&path, &request).await {
+    let request = phone_link_signaling::control::ControlRequest::Ring { device_id, stop };
+    let path = phone_link_signaling::identity::control_socket_path();
+    let (ok, message) = match phone_link_signaling::control::request(&path, &request).await {
         Ok(value) if value["ok"].as_bool() == Some(true) => {
             let names: Vec<&str> = value["devices"].as_array().map(|d| d.iter().filter_map(|n| n.as_str()).collect()).unwrap_or_default();
             (true, format!("{} {}", if stop { "Stopped ringing" } else { "Ringing" }, names.join(", ")))
@@ -688,12 +688,12 @@ async fn send_files(args: Vec<String>) -> ExitCode {
         }
     }
     if paths.is_empty() {
-        eprintln!("usage: enzremote-signaling send [--device ID] FILE...   (see `devices`)");
+        eprintln!("usage: phone-link-signaling send [--device ID] FILE...   (see `devices`)");
         return ExitCode::FAILURE;
     }
-    let request = enzremote_signaling::control::ControlRequest::SendFiles { device_id, paths };
-    let path = enzremote_signaling::identity::control_socket_path();
-    let (ok, message) = match enzremote_signaling::control::request(&path, &request).await {
+    let request = phone_link_signaling::control::ControlRequest::SendFiles { device_id, paths };
+    let path = phone_link_signaling::identity::control_socket_path();
+    let (ok, message) = match phone_link_signaling::control::request(&path, &request).await {
         Ok(value) if value["ok"].as_bool() == Some(true) => {
             let files = value["files"].as_array().map_or(0, Vec::len);
             let device = value["device"].as_str().unwrap_or("the phone").to_string();
@@ -715,13 +715,13 @@ async fn send_files(args: Vec<String>) -> ExitCode {
 }
 
 async fn devices() -> ExitCode {
-    let value = match control(enzremote_signaling::control::ControlRequest::Devices).await {
+    let value = match control(phone_link_signaling::control::ControlRequest::Devices).await {
         Ok(value) => value,
         Err(code) => return code,
     };
     let devices = value["devices"].as_array().cloned().unwrap_or_default();
     if devices.is_empty() {
-        println!("No paired phones. Run `enzremote-signaling pair` to add one.");
+        println!("No paired phones. Run `phone-link-signaling pair` to add one.");
     }
     for d in devices {
         let name = d["name"]
@@ -747,7 +747,7 @@ async fn devices() -> ExitCode {
 }
 
 async fn unpair(device_id: String) -> ExitCode {
-    match control(enzremote_signaling::control::ControlRequest::Unpair {
+    match control(phone_link_signaling::control::ControlRequest::Unpair {
         device_id: device_id.clone(),
     })
     .await

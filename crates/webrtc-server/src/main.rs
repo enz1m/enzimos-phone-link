@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
-//! enzremote-webrtc-server: per-session WebRTC pipeline process.
+//! phone-link-webrtc-server: per-session WebRTC pipeline process.
 //!
 //! Launched by the signaling server for each active streaming session.
 //! Communicates via a Unix socket using line-delimited JSON IPC.
 //!
 //! # Usage
 //!
-//!     enzremote-webrtc-server <ipc-socket-path> [options]
+//!     phone-link-webrtc-server <ipc-socket-path> [options]
 //!
 //! # Environment Variables
 //!
@@ -25,8 +25,8 @@
 //! - `ENZREMOTE_EIS_BROKER_FD`: inherited EIS broker file descriptor
 //! - `ENZREMOTE_INPUT_EIS_HELPER`: path to the EIS input helper binary
 
-use enzremote_webrtc_server::ipc::{FromWebRtc, ToWebRtc, parse_to_webrtc, serialize_message};
-use enzremote_webrtc_server::pipeline::{H264Encoder, InputHandler, VideoSource, WebRtcPipeline};
+use phone_link_webrtc_server::ipc::{FromWebRtc, ToWebRtc, parse_to_webrtc, serialize_message};
+use phone_link_webrtc_server::pipeline::{H264Encoder, InputHandler, VideoSource, WebRtcPipeline};
 use std::env;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -44,11 +44,11 @@ fn send_ipc(stream: &Mutex<Option<UnixStream>>, msg: FromWebRtc) {
                 return;
             }
         };
-        if json.len() > enzremote_webrtc_ipc::MAX_IPC_MESSAGE_SIZE {
+        if json.len() > phone_link_webrtc_ipc::MAX_IPC_MESSAGE_SIZE {
             eprintln!(
                 "webrtc-server: IPC message too large ({} bytes, max {}), dropping",
                 json.len(),
-                enzremote_webrtc_ipc::MAX_IPC_MESSAGE_SIZE
+                phone_link_webrtc_ipc::MAX_IPC_MESSAGE_SIZE
             );
             return;
         }
@@ -62,7 +62,7 @@ fn send_ipc(stream: &Mutex<Option<UnixStream>>, msg: FromWebRtc) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: enzremote-webrtc-server <ipc-socket-path>");
+        eprintln!("usage: phone-link-webrtc-server <ipc-socket-path>");
         std::process::exit(1);
     }
     let socket_path = &args[1];
@@ -107,7 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         && env::var_os("ENZREMOTE_PIPEWIRE_TARGET").is_none()
     {
         Some(Arc::new(
-            enzremote_webrtc_server::portal::PortalCapture::start()?,
+            phone_link_webrtc_server::portal::PortalCapture::start()?,
         ))
     } else {
         None
@@ -212,7 +212,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             return Err("Scoped desktop input configuration is incomplete".into());
         }
-        let bridge = enzremote_webrtc_server::wayland_input::WaylandInputBridge::from_environment()
+        let bridge = phone_link_webrtc_server::wayland_input::WaylandInputBridge::from_environment()
             .ok_or("Scoped desktop input helper is unavailable")?;
         Some(InputHandler::Wayland(bridge))
     } else if std::env::var("ENZREMOTE_FULL_DESKTOP").as_deref() == Ok("1") {
@@ -223,16 +223,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             return Err("Desktop input output is missing".into());
         }
-        let bridge = enzremote_webrtc_server::wayland_input::WaylandInputBridge::from_environment()
+        let bridge = phone_link_webrtc_server::wayland_input::WaylandInputBridge::from_environment()
             .ok_or("Desktop input helper is unavailable")?;
         Some(InputHandler::Wayland(bridge))
     } else if let Some(eis_bridge) =
-        enzremote_webrtc_server::input_bridge::InputBridge::from_environment()
+        phone_link_webrtc_server::input_bridge::InputBridge::from_environment()
     {
         eprintln!("webrtc-server: EIS input bridge available");
         Some(InputHandler::Eis(eis_bridge))
     } else if let Some(wl_bridge) =
-        enzremote_webrtc_server::wayland_input::WaylandInputBridge::from_environment()
+        phone_link_webrtc_server::wayland_input::WaylandInputBridge::from_environment()
     {
         eprintln!("webrtc-server: Wayland worker input bridge available");
         Some(InputHandler::Wayland(wl_bridge))
@@ -289,7 +289,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     eprintln!("webrtc-server: IPC read: EOF");
                     break;
                 }
-                Ok(n) if n > enzremote_webrtc_ipc::MAX_IPC_MESSAGE_SIZE + 128 => {
+                Ok(n) if n > phone_link_webrtc_ipc::MAX_IPC_MESSAGE_SIZE + 128 => {
                     eprintln!("webrtc-server: IPC message too large ({n} bytes), dropping");
                     continue;
                 }
