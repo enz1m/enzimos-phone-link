@@ -246,7 +246,7 @@ fn video_point(video: (u32, u32), size: Size, point: Point) -> Option<Point> {
 pub(super) fn run(title: String, frames: Arc<Frames>) -> iced::Result {
     let mut settings = enz_window_settings(ShellLayout::TitlebarContent);
     settings.size = Size::new(420.0, 860.0);
-    settings.platform_specific.application_id = "org.enzimos.PhoneLink".into();
+    settings.platform_specific.application_id = "dev.enzim.PhoneLink".into();
     enzui_widgets::app_setup::run(
         iced::application(
             move || {
