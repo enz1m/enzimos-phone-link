@@ -5,7 +5,7 @@
     "kind": "launched_app",
     "command": [
       "./scripts/launch-iced-app",
-      "files-app"
+      "enzim-files"
     ]
   },
   "viewport": {

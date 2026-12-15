@@ -3,7 +3,7 @@ set -euo pipefail
 apps="${ENZREMOTE_ICED_APPS_DIR:-/usr/lib/enzui/apps}"
 id="${1:-}"
 case "$id" in
-    files-app|text-app|terminal-emulator|task-manager-app|calendar-app|mail-app|music-app|reader-app|store-app|remote-app) ;;
+    enzim-files|enzim-text|enzim-terminal|enzim-task-manager|enzim-calendar|enzim-mail|enzim-music|enzim-reader|enzim-store|enzim-remote) ;;
     *) echo 'Unknown ICED app ID' >&2; exit 2 ;;
 esac
 shift

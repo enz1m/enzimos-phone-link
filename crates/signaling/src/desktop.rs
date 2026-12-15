@@ -15,24 +15,24 @@ pub struct RemoteApp {
 }
 
 const APPS: &[(&str, &str, &str)] = &[
-    ("files-app", "Files", "Browse and organize your computer"),
-    ("text-app", "Text", "A focused space to write"),
+    ("enzim-files", "Files", "Browse and organize your computer"),
+    ("enzim-text", "Text", "A focused space to write"),
     (
-        "terminal-emulator",
+        "enzim-terminal",
         "Terminal",
         "Your computer, at your command",
     ),
     (
-        "task-manager-app",
+        "enzim-task-manager",
         "System Monitor",
         "Processes and resource usage",
     ),
-    ("calendar-app", "Calendar", "Make room for what matters"),
-    ("mail-app", "Mail", "Stay on top of your inbox"),
-    ("music-app", "Music", "Your library, wherever you are"),
-    ("reader-app", "Reader", "Pick up where you left off"),
-    ("store-app", "Store", "Discover more applications"),
-    ("remote-app", "Remote", "Manage remote connections"),
+    ("enzim-calendar", "Calendar", "Make room for what matters"),
+    ("enzim-mail", "Mail", "Stay on top of your inbox"),
+    ("enzim-music", "Music", "Your library, wherever you are"),
+    ("enzim-reader", "Reader", "Pick up where you left off"),
+    ("enzim-store", "Store", "Discover more applications"),
+    ("enzim-remote", "Remote", "Manage remote connections"),
 ];
 
 fn apps_root() -> PathBuf {

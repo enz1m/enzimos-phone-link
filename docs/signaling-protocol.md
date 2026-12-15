@@ -139,7 +139,7 @@ Clients cache by `icon` revision.
 ### app_launch
 
 ```json
-{"type":"app_launch","v":1,"session_id":"files-app-phone1","app_id":"files-app","width":1078,"height":2046,"scale":2.75,"refresh_hz":60}
+{"type":"app_launch","v":1,"session_id":"enzim-files-phone1","app_id":"enzim-files","width":1078,"height":2046,"scale":2.75,"refresh_hz":60}
 ```
 
 IDs follow `[a-z0-9_-]`, 1–64 bytes. Dimensions/scale/refresh have the same limits

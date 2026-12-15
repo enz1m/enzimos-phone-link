@@ -696,7 +696,7 @@ pub fn stop_session(id: &str) -> Result<SessionState, String> {
     let mut state = read_state(id)?;
     if [
         "hyprland.pid",
-        "remote-app.pid",
+        "enzim-remote.pid",
         "remote-stream.pid",
         "input-broker.pid",
     ]
@@ -1172,12 +1172,12 @@ fn start_session(state: &mut SessionState) -> Result<(), String> {
         render_session_config(state, &state.manifest.viewport)?,
     )
     .map_err(|e| format!("could not persist viewport config: {e}"))?;
-    if !pid_file_alive(&state.runroot.join("remote-app.pid")) {
+    if !pid_file_alive(&state.runroot.join("enzim-remote.pid")) {
         // The app's sound goes to its own sink, streamed to the phone.
         let _ = audio::ensure_sink(&state.runroot, &state.manifest.id, &state.manifest.id);
         let mut arguments = vec![
             OsString::from("app"),
-            OsString::from("remote-app"),
+            OsString::from("enzim-remote"),
             OsString::from("--"),
         ];
         arguments.extend(command.iter().map(OsString::from));
@@ -1327,7 +1327,7 @@ fn write_pid_file(path: &Path, pid: u32) -> Result<(), String> {
 /// The app is present: its launched process runs or, for launchers that
 /// hand off to a child and exit, the compositor still shows a window.
 fn app_present(state: &SessionState) -> bool {
-    pid_file_alive(&state.runroot.join("remote-app.pid"))
+    pid_file_alive(&state.runroot.join("enzim-remote.pid"))
         || (pid_file_alive(&state.runroot.join("hyprland.pid"))
             && window_count(state).is_ok_and(|count| count > 0))
 }
@@ -1343,7 +1343,7 @@ fn window_count(state: &SessionState) -> Result<usize, String> {
 /// toolkit noise removed), for telling the user why it did not start.
 pub fn app_exit_reason(id: &str) -> Option<String> {
     let state = read_state(id).ok()?;
-    let log = fs::read(state.runroot.join("remote-app.log")).ok()?;
+    let log = fs::read(state.runroot.join("enzim-remote.log")).ok()?;
     let log = String::from_utf8_lossy(&log);
     let lines: Vec<&str> = log
         .lines()

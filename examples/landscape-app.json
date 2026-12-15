@@ -5,7 +5,7 @@
     "kind": "launched_app",
     "command": [
       "./scripts/launch-iced-app",
-      "text-app"
+      "enzim-text"
     ]
   },
   "viewport": {

@@ -354,11 +354,11 @@ fn languages() -> Vec<String> {
 fn iced_apps() -> Vec<IcedApp> {
     const ICONS: &[(&str, &[&str])] = &[
         (
-            "files-app",
+            "enzim-files",
             &["system-file-manager", "org.gnome.Nautilus", "folder"],
         ),
         (
-            "text-app",
+            "enzim-text",
             &[
                 "accessories-text-editor",
                 "org.gnome.TextEditor",
@@ -366,21 +366,21 @@ fn iced_apps() -> Vec<IcedApp> {
             ],
         ),
         (
-            "terminal-emulator",
+            "enzim-terminal",
             &["utilities-terminal", "org.gnome.Terminal", "terminal"],
         ),
         (
-            "task-manager-app",
+            "enzim-task-manager",
             &["utilities-system-monitor", "org.gnome.SystemMonitor"],
         ),
-        ("calendar-app", &["x-office-calendar", "org.gnome.Calendar"]),
+        ("enzim-calendar", &["x-office-calendar", "org.gnome.Calendar"]),
         (
-            "mail-app",
+            "enzim-mail",
             &["internet-mail", "mail-client", "org.gnome.Evolution"],
         ),
-        ("music-app", &["multimedia-audio-player", "org.gnome.Music"]),
+        ("enzim-music", &["multimedia-audio-player", "org.gnome.Music"]),
         (
-            "reader-app",
+            "enzim-reader",
             &[
                 "accessories-document-viewer",
                 "org.gnome.Evince",
@@ -388,11 +388,11 @@ fn iced_apps() -> Vec<IcedApp> {
             ],
         ),
         (
-            "store-app",
+            "enzim-store",
             &["system-software-install", "org.gnome.Software"],
         ),
         (
-            "remote-app",
+            "enzim-remote",
             &[
                 "preferences-desktop-remote-desktop",
                 "krdc",
