@@ -13,11 +13,11 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
-enzui-security = { git = "https://github.com/enz1m/enzui.git", rev = "46648f263fbfd31bb2a6327c4dda4845f8d5af97" }
-enzui-core = { git = "https://github.com/enz1m/enzui.git", rev = "46648f263fbfd31bb2a6327c4dda4845f8d5af97" }
-enzui-widgets = { git = "https://github.com/enz1m/enzui.git", rev = "46648f263fbfd31bb2a6327c4dda4845f8d5af97" }
-enzui-theme = { git = "https://github.com/enz1m/enzui.git", rev = "46648f263fbfd31bb2a6327c4dda4845f8d5af97" }
-iced = { git = "https://github.com/enz1m/enzim-iced.git", rev = "58b66f27b82d30cb0fd09db524307b6a0e099279", default-features = true, features = ["tokio", "a11y", "image-without-codecs"] }
+enzui-security = { git = "https://github.com/enz1m/enzui.git", rev = "191d2eaf19c33317d20122a03505fe98e12a3307" }
+enzui-core = { git = "https://github.com/enz1m/enzui.git", rev = "191d2eaf19c33317d20122a03505fe98e12a3307" }
+enzui-widgets = { git = "https://github.com/enz1m/enzui.git", rev = "191d2eaf19c33317d20122a03505fe98e12a3307" }
+enzui-theme = { git = "https://github.com/enz1m/enzui.git", rev = "191d2eaf19c33317d20122a03505fe98e12a3307" }
+iced = { git = "https://github.com/enz1m/enzim-iced.git", rev = "2c35c2f0acee4ba6196640b16e3cce02d51b614a", default-features = true, features = ["tokio", "a11y", "image-without-codecs"] }
 gst-app = { package = "gstreamer-app", version = "0.24.5", features = ["v1_28"] }
 gst-video = { package = "gstreamer-video", version = "0.24.5", features = ["v1_28"] }
 serde = { version = "1.0", features = ["derive"] }
