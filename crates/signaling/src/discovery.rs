@@ -53,31 +53,69 @@ pub fn lan_addresses() -> Vec<String> {
     addrs.into_iter().map(|a| a.to_string()).collect()
 }
 
-/// Interfaces of private networks (Tailscale, NetBird) that a phone signed in to the same
-/// network can reach from anywhere.
-pub fn is_mesh_interface(name: &str) -> bool {
-    name.starts_with("tailscale") || name == "wt0"
-}
+/// Bus name of the private network service, which owns the "Phone Link over private
+/// network" switch and knows which providers are connected.
+const MESH_SERVICE: &str = "dev.enzim.Mesh1";
+const MESH_PATH: &str = "/dev/enzim/Mesh1";
+const MESH_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const MESH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// IPv4 addresses on private network interfaces, in address order. They are offered to
-/// paired phones as fallbacks for when the LAN addresses are out of reach; the certificate
-/// pin and pairing still decide who may connect.
-pub fn mesh_addresses() -> Vec<String> {
-    let Ok(interfaces) = if_addrs::get_if_addrs() else {
+/// IPv4 tunnel addresses to offer paired phones, from a `dev.enzim.Mesh1` `Query` reply.
+/// Addresses are offered only while the Phone Link switch is on, and only for providers
+/// that are connected; a stopped, expired or signed-out tunnel offers nothing.
+pub fn advertised_mesh_addresses(query: &serde_json::Value) -> Vec<String> {
+    if query["phone_link"].as_bool() != Some(true) {
+        return Vec::new();
+    }
+    let Some(providers) = query["providers"].as_array() else {
         return Vec::new();
     };
-    let mut addrs: Vec<std::net::Ipv4Addr> = interfaces
-        .into_iter()
-        .filter(|i| is_mesh_interface(&i.name))
-        .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(v4) if !v4.is_link_local() && !v4.is_unspecified() => Some(v4),
-            _ => None,
+    let mut addrs: Vec<std::net::Ipv4Addr> = providers
+        .iter()
+        .filter(|p| {
+            p["state"].as_str() == Some("connected") && p["phone_link"].as_bool() == Some(true)
         })
+        .filter_map(|p| p["addresses"].as_array())
+        .flatten()
+        .filter_map(|a| a.as_str()?.parse::<std::net::Ipv4Addr>().ok())
+        .filter(|a| !a.is_link_local() && !a.is_unspecified() && !a.is_loopback())
         .collect();
     addrs.sort();
     addrs.dedup();
     addrs.truncate(4);
     addrs.into_iter().map(|a| a.to_string()).collect()
+}
+
+async fn query_mesh() -> Option<serde_json::Value> {
+    let connection = zbus::Connection::system().await.ok()?;
+    let proxy = zbus::Proxy::new(&connection, MESH_SERVICE, MESH_PATH, MESH_SERVICE)
+        .await
+        .ok()?;
+    let reply: String = proxy.call("Query", &()).await.ok()?;
+    serde_json::from_str(&reply).ok()
+}
+
+/// Private network (Tailscale, NetBird) addresses that a phone signed in to the same network
+/// can reach from anywhere. They are fallbacks for when the LAN addresses are out of reach;
+/// the certificate pin and pairing still decide who may connect. Empty when the private
+/// network service is absent or does not answer in time.
+pub async fn mesh_addresses() -> Vec<String> {
+    static CACHE: tokio::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> =
+        tokio::sync::Mutex::const_new(None);
+    let mut cache = CACHE.lock().await;
+    if let Some((at, addrs)) = cache.as_ref()
+        && at.elapsed() < MESH_CACHE_TTL
+    {
+        return addrs.clone();
+    }
+    let addrs = tokio::time::timeout(MESH_QUERY_TIMEOUT, query_mesh())
+        .await
+        .ok()
+        .flatten()
+        .map(|reply| advertised_mesh_addresses(&reply))
+        .unwrap_or_default();
+    *cache = Some((std::time::Instant::now(), addrs.clone()));
+    addrs
 }
 
 /// Identity published in the mDNS TXT record.
@@ -225,18 +263,58 @@ pub struct DiscoveredService {
 #[cfg(test)]
 mod mesh_tests {
     use super::*;
+    use serde_json::json;
+
+    fn reply(phone_link: bool, tailscale: &str, netbird: &str) -> serde_json::Value {
+        json!({
+            "schema": 1,
+            "phone_link": phone_link,
+            "providers": [
+                {"id": "tailscale", "installed": true, "state": tailscale, "phone_link": phone_link,
+                 "addresses": ["100.101.102.103", "fd7a:115c:a1e0::1"]},
+                {"id": "netbird", "installed": true, "state": netbird, "phone_link": phone_link,
+                 "addresses": ["100.70.87.172"]},
+            ],
+        })
+    }
 
     #[test]
-    fn private_network_interfaces_are_offered_only_as_mesh_addresses() {
-        for name in ["tailscale0", "wt0"] {
-            assert!(is_mesh_interface(name), "{name}");
+    fn tunnel_addresses_are_offered_only_while_the_switch_is_on_and_connected() {
+        assert_eq!(
+            advertised_mesh_addresses(&reply(true, "connected", "connected")),
+            ["100.70.87.172", "100.101.102.103"]
+        );
+        assert_eq!(
+            advertised_mesh_addresses(&reply(true, "connected", "stopped")),
+            ["100.101.102.103"]
+        );
+        assert!(advertised_mesh_addresses(&reply(false, "connected", "connected")).is_empty());
+        for state in [
+            "connecting",
+            "stopped",
+            "needs-login",
+            "expired",
+            "off",
+            "unavailable",
+        ] {
             assert!(
-                is_virtual_interface(name),
-                "{name} stays out of the LAN list"
+                advertised_mesh_addresses(&reply(true, state, state)).is_empty(),
+                "{state}"
             );
         }
-        for name in ["wlan0", "wg0", "enp1s0", "wt1"] {
-            assert!(!is_mesh_interface(name), "{name}");
+        assert!(advertised_mesh_addresses(&json!({"schema": 1})).is_empty());
+        assert!(
+            advertised_mesh_addresses(&json!({"phone_link": true, "providers": [
+                {"id": "tailscale", "installed": false}
+            ]}))
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn tunnel_interfaces_stay_out_of_the_lan_list() {
+        for name in ["tailscale0", "wt0"] {
+            assert!(is_virtual_interface(name), "{name}");
         }
     }
 }

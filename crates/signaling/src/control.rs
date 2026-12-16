@@ -124,13 +124,13 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
             "tls": state.cert_fingerprint().is_some(),
             "fp": state.cert_fingerprint(),
             "addrs": crate::discovery::lan_addresses(),
-            "mesh_addrs": crate::discovery::mesh_addresses(),
+            "mesh_addrs": crate::discovery::mesh_addresses().await,
         }),
         ControlRequest::PairCode => match state.mint_pairing_token().await {
             Ok((token, ttl)) => json!({
                 "ok": true,
                 "expires_in": ttl,
-                "payload": pairing_payload(state, &token),
+                "payload": pairing_payload(state, &token, crate::discovery::mesh_addresses().await),
             }),
             Err(error) => json!({"ok": false, "error": error}),
         },
@@ -275,8 +275,13 @@ async fn resolve(state: &Arc<ServerState>, target: &str, decision: Decision) -> 
 /// JSON payload encoded in the pairing QR code.
 ///
 /// `v:2` payloads identify the host by ID and certificate fingerprint and list
-/// every LAN address; the phone pins `fp` and remembers `id`.
-pub fn pairing_payload(state: &ServerState, token: &str) -> serde_json::Value {
+/// every LAN address; the phone pins `fp` and remembers `id`. `mesh_addrs` are the private
+/// network addresses from [`crate::discovery::mesh_addresses`].
+pub fn pairing_payload(
+    state: &ServerState,
+    token: &str,
+    mesh_addrs: Vec<String>,
+) -> serde_json::Value {
     let identity = state.identity();
     let addrs = crate::discovery::lan_addresses();
     serde_json::json!({
@@ -285,7 +290,7 @@ pub fn pairing_payload(state: &ServerState, token: &str) -> serde_json::Value {
         "name": identity.name,
         "host": addrs.first().cloned().unwrap_or_else(|| "127.0.0.1".into()),
         "addrs": addrs,
-        "mesh_addrs": crate::discovery::mesh_addresses(),
+        "mesh_addrs": mesh_addrs,
         "port": state.bind_addr().port(),
         "token": token,
         "tls": state.cert_fingerprint().is_some(),
