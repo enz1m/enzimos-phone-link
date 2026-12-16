@@ -350,6 +350,10 @@ pub enum HostMessage {
         /// Human-readable computer name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host_name: Option<String>,
+        /// Addresses on private networks (Tailscale, NetBird), for reaching the host when
+        /// its LAN addresses are out of reach.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mesh_addrs: Vec<String>,
     },
     /// Authentication rejected.
     HelloReject {
@@ -1399,6 +1403,7 @@ mod tests {
                 device_token: None,
                 host_id: Some("0123456789abcdef0123456789abcdef".into()),
                 host_name: Some("Desk".into()),
+                mesh_addrs: vec!["100.101.102.103".into()],
             },
             HostMessage::HelloReject {
                 v: 1,

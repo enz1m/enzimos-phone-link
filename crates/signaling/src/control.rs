@@ -124,6 +124,7 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
             "tls": state.cert_fingerprint().is_some(),
             "fp": state.cert_fingerprint(),
             "addrs": crate::discovery::lan_addresses(),
+            "mesh_addrs": crate::discovery::mesh_addresses(),
         }),
         ControlRequest::PairCode => match state.mint_pairing_token().await {
             Ok((token, ttl)) => json!({
@@ -284,6 +285,7 @@ pub fn pairing_payload(state: &ServerState, token: &str) -> serde_json::Value {
         "name": identity.name,
         "host": addrs.first().cloned().unwrap_or_else(|| "127.0.0.1".into()),
         "addrs": addrs,
+        "mesh_addrs": crate::discovery::mesh_addresses(),
         "port": state.bind_addr().port(),
         "token": token,
         "tls": state.cert_fingerprint().is_some(),

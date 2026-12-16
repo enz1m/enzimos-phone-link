@@ -53,6 +53,33 @@ pub fn lan_addresses() -> Vec<String> {
     addrs.into_iter().map(|a| a.to_string()).collect()
 }
 
+/// Interfaces of private networks (Tailscale, NetBird) that a phone signed in to the same
+/// network can reach from anywhere.
+pub fn is_mesh_interface(name: &str) -> bool {
+    name.starts_with("tailscale") || name == "wt0"
+}
+
+/// IPv4 addresses on private network interfaces, in address order. They are offered to
+/// paired phones as fallbacks for when the LAN addresses are out of reach; the certificate
+/// pin and pairing still decide who may connect.
+pub fn mesh_addresses() -> Vec<String> {
+    let Ok(interfaces) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let mut addrs: Vec<std::net::Ipv4Addr> = interfaces
+        .into_iter()
+        .filter(|i| is_mesh_interface(&i.name))
+        .filter_map(|i| match i.ip() {
+            std::net::IpAddr::V4(v4) if !v4.is_link_local() && !v4.is_unspecified() => Some(v4),
+            _ => None,
+        })
+        .collect();
+    addrs.sort();
+    addrs.dedup();
+    addrs.truncate(4);
+    addrs.into_iter().map(|a| a.to_string()).collect()
+}
+
 /// Identity published in the mDNS TXT record.
 #[derive(Debug, Clone, Default)]
 pub struct AdvertisedIdentity {
@@ -193,4 +220,23 @@ pub struct DiscoveredService {
     pub port: u16,
     pub addresses: Vec<String>,
     pub protocol_version: String,
+}
+
+#[cfg(test)]
+mod mesh_tests {
+    use super::*;
+
+    #[test]
+    fn private_network_interfaces_are_offered_only_as_mesh_addresses() {
+        for name in ["tailscale0", "wt0"] {
+            assert!(is_mesh_interface(name), "{name}");
+            assert!(
+                is_virtual_interface(name),
+                "{name} stays out of the LAN list"
+            );
+        }
+        for name in ["wlan0", "wg0", "enp1s0", "wt1"] {
+            assert!(!is_mesh_interface(name), "{name}");
+        }
+    }
 }

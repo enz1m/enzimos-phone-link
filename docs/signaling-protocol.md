@@ -54,7 +54,8 @@ at once and each times out after 120 seconds or when the phone disconnects.
 
 A host-displayed QR code (`phone-link-signaling pair`) carries a one-time
 `token`. Sending it as `pair_request.pairing_token` approves without a prompt.
-QR payload (`v:2`): `id`, `name`, `host`, `addrs`, `port`, `token`, `tls`, `fp`.
+QR payload (`v:2`): `id`, `name`, `host`, `addrs`, `port`, `token`, `tls`, `fp`, and
+`mesh_addrs` when the computer is on a private network (Tailscale or NetBird).
 
 `hello_reject` carries `code:"not_paired"` when the credential is unknown,
 revoked, belongs to another device, or has no verified certificate pin for the
@@ -282,6 +283,10 @@ Authentication accepted.
 ```json
 {"type":"hello_ack","v":1,"capabilities":{"input":["pointer","keyboard","touch","scroll"],"video_codecs":["h264"],"resize":true,"clipboard":false,"audio":false},"server_version":"0.1.0","host_id":"cb7c…","host_name":"Studio PC"}
 ```
+
+`mesh_addrs`, present only while the computer is on a private network (Tailscale or
+NetBird), lists its IPv4 addresses there. A phone on the same private network can try
+them when the LAN addresses are out of reach; the certificate pin is unchanged.
 
 ### hello_reject
 Authentication rejected.
