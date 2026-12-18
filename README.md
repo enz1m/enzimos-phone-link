@@ -4,6 +4,8 @@ Pair an Android phone with your enzimOS desktop to share files and clipboard
 text, see phone notifications, and control media. Open a desktop app on your
 phone in a phone-sized window, or stream the full desktop when you need it.
 
+[Phone Link on enzim.dev](https://enzim.dev/apps/phone-link)
+
 <table>
   <tr>
     <td align="center"><a href="docs/screenshots/launcher.webp"><img src="docs/screenshots/launcher.webp" width="220" alt="Phone Link on Android showing the paired computer, a CPU graph and desktop apps"></a><br><sub>Paired computer and apps</sub></td>
