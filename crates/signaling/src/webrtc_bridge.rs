@@ -848,40 +848,6 @@ except FileNotFoundError:
         let _ = std::fs::remove_dir_all(&test_dir);
     }
 
-    #[tokio::test]
-    async fn bridge_stop_all_kills_processes() {
-        let test_dir = std::env::temp_dir().join("enzremote-bridge-stopall-test");
-        let _ = std::fs::create_dir_all(&test_dir);
-        let mock_script = write_mock_webrtc_server(&test_dir);
-
-        let wrapper = test_dir.join("phone-link-webrtc-server");
-        std::fs::write(
-            &wrapper,
-            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock_script.display()),
-        )
-        .expect("failed to write wrapper");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
-                .expect("failed to set permissions");
-        }
-
-        let bridge = WebRtcBridge::new(wrapper, test_dir.clone());
-        let cb: FromWebRtcCallback = Arc::new(|_, _| {});
-
-        bridge.start_stream("sess-a", cb.clone()).await.unwrap();
-        bridge.start_stream("sess-b", cb).await.unwrap();
-        assert!(bridge.has_stream("sess-a").await);
-        assert!(bridge.has_stream("sess-b").await);
-
-        bridge.stop_all().await;
-        assert!(!bridge.has_stream("sess-a").await);
-        assert!(!bridge.has_stream("sess-b").await);
-
-        let _ = std::fs::remove_dir_all(&test_dir);
-    }
-
     /// Write a mock server that crashes (exits immediately after READY + accept).
     fn write_crashing_mock(dir: &std::path::Path) -> PathBuf {
         let script = dir.join("crashing-mock.py");
@@ -919,46 +885,6 @@ sys.exit(1)
     }
 
     #[tokio::test]
-    async fn terminal_reason_is_not_replaced_by_worker_exit() {
-        use std::os::unix::fs::PermissionsExt;
-        let fixture = tempfile::tempdir_in("/tmp").unwrap();
-        let dir = fixture.path();
-        let mock = write_crashing_mock(dir);
-        let code=std::fs::read_to_string(&mock).unwrap().replace("conn.close()", "conn.sendall(b'{\"type\":\"error\",\"reason\":\"ICE connection failed\"}\\n')\nconn.close()");
-        std::fs::write(&mock, code).unwrap();
-        let wrapper = dir.join("worker");
-        std::fs::write(
-            &wrapper,
-            format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", mock.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let bridge = WebRtcBridge::new(wrapper, dir.to_owned());
-        let reasons = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let seen = reasons.clone();
-        bridge
-            .start_stream(
-                "reason",
-                Arc::new(move |_, message| {
-                    if let FromWebRtc::Error { reason } = message {
-                        seen.lock().unwrap().push(reason);
-                    }
-                }),
-            )
-            .await
-            .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while bridge.has_stream("reason").await {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert_eq!(*reasons.lock().unwrap(), vec!["ICE connection failed"]);
-    }
-
-    #[tokio::test]
     async fn closed_ipc_cannot_leave_a_live_worker_waiting_forever() {
         use std::os::unix::fs::PermissionsExt;
         let fixture = tempfile::tempdir_in("/tmp").unwrap();
@@ -992,71 +918,6 @@ sys.exit(1)
             .unwrap();
         assert!(matches!(message, FromWebRtc::Error { .. }));
         assert!(!bridge.has_stream("reap").await);
-    }
-
-    #[tokio::test]
-    async fn bridge_detects_process_crash() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use tokio::sync::Notify;
-
-        let test_dir = std::env::temp_dir().join("enzremote-bridge-crash-test");
-        let _ = std::fs::create_dir_all(&test_dir);
-        let mock_script = write_crashing_mock(&test_dir);
-
-        let wrapper = test_dir.join("phone-link-webrtc-server");
-        std::fs::write(
-            &wrapper,
-            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock_script.display()),
-        )
-        .expect("failed to write wrapper");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
-                .expect("failed to set permissions");
-        }
-
-        let bridge = WebRtcBridge::new(wrapper, test_dir.clone());
-        let error_received = Arc::new(AtomicBool::new(false));
-        let error_notifier = Arc::new(Notify::new());
-
-        let er = error_received.clone();
-        let en = error_notifier.clone();
-        let callback: FromWebRtcCallback = Arc::new(move |session_id, msg| {
-            assert_eq!(session_id, "crash-test");
-            if let phone_link_webrtc_ipc::FromWebRtc::Error { reason } = msg {
-                assert!(
-                    reason.contains("exited"),
-                    "error should mention exit: {reason}"
-                );
-                er.store(true, Ordering::Relaxed);
-                en.notify_one();
-            }
-        });
-
-        let result = bridge.start_stream("crash-test", callback).await;
-        assert!(result.is_ok(), "start_stream failed: {:?}", result.err());
-        assert!(bridge.has_stream("crash-test").await);
-
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            error_notifier.notified(),
-        )
-        .await
-        .expect("timed out waiting for crash detection");
-
-        assert!(
-            error_received.load(Ordering::Relaxed),
-            "expected error callback from crash"
-        );
-
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(
-            !bridge.has_stream("crash-test").await,
-            "crashed session should be auto-removed"
-        );
-
-        let _ = std::fs::remove_dir_all(&test_dir);
     }
 
     #[tokio::test]

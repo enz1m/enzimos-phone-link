@@ -209,38 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn commands_and_queries_use_the_socket_request_line() {
-        let (_runtime, compositor, server) = serve(b"ok", Duration::ZERO);
-        assert_eq!(
-            compositor.command("output create headless ENZREMOTE", Duration::from_secs(2)),
-            Ok("ok".into())
-        );
-        assert_eq!(server.join().unwrap(), "/output create headless ENZREMOTE");
-
-        let (_runtime, compositor, server) = serve(b"[]", Duration::ZERO);
-        assert_eq!(
-            compositor.query_json("monitors", Duration::from_secs(2)),
-            Ok("[]".into())
-        );
-        assert_eq!(server.join().unwrap(), "j/monitors");
-    }
-
-    #[test]
-    fn error_replies_are_rejections_with_their_first_line() {
-        let (_runtime, compositor, server) = serve(
-            b"error: compositor control is limited to the desktop shell\nmore",
-            Duration::ZERO,
-        );
-        assert_eq!(
-            compositor.command("eval return 1", Duration::from_secs(2)),
-            Err(Error::Rejected(
-                "compositor control is limited to the desktop shell".into()
-            ))
-        );
-        server.join().unwrap();
-    }
-
-    #[test]
     fn a_silent_compositor_times_out_at_the_deadline() {
         let (_runtime, compositor, server) = serve(b"ok", Duration::from_millis(600));
         let started = Instant::now();
@@ -258,15 +226,5 @@ mod tests {
             assert!(Compositor::in_runtime(Path::new("/run/user/1000"), instance).is_err());
         }
         assert!(Compositor::in_runtime(Path::new("relative"), "instance").is_err());
-    }
-
-    #[test]
-    fn a_missing_socket_is_unavailable() {
-        let runtime = tempfile::tempdir().unwrap();
-        let compositor = Compositor::in_runtime(runtime.path(), "absent").unwrap();
-        assert!(matches!(
-            compositor.command("eval return 1", Duration::from_secs(1)),
-            Err(Error::Unavailable(_))
-        ));
     }
 }

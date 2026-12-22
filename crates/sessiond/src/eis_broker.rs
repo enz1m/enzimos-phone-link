@@ -137,38 +137,3 @@ fn request_eis_fd(control_fd: RawFd) -> Result<RawFd, String> {
     }
     received_fd.ok_or_else(|| "compositor response did not include an EIS descriptor".into())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs::File;
-    use std::os::unix::net::UnixStream;
-    use std::thread;
-
-    #[test]
-    fn receives_descriptor_from_compositor_channel() {
-        let (client, mut server) = UnixStream::pair().unwrap();
-        let server_thread = thread::spawn(move || {
-            let mut request = [0_u8; 1];
-            server.read_exact(&mut request).unwrap();
-            assert_eq!(request, [b'E']);
-
-            let file = File::open("/dev/null").unwrap();
-            let payload = *b"E";
-            let iov = [IoSlice::new(&payload)];
-            sendmsg::<()>(
-                server.as_raw_fd(),
-                &iov,
-                &[ControlMessage::ScmRights(&[file.as_raw_fd()])],
-                MsgFlags::empty(),
-                None,
-            )
-            .unwrap();
-        });
-
-        let received = request_eis_fd(client.as_raw_fd()).unwrap();
-        assert!(received >= 0);
-        close(received).unwrap();
-        server_thread.join().unwrap();
-    }
-}

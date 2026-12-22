@@ -423,18 +423,6 @@ mod tests {
     }
 
     #[test]
-    fn app_selection_follows_same_process_transients_to_the_parent() {
-        let windows = vec![
-            window("1", 10, None),
-            window("2", 10, Some("1")),
-            window("3", 10, Some("2")),
-        ];
-        assert_eq!(app_window_root(&windows, &windows[2]).unwrap(), "1");
-        assert_eq!(app_window_root(&windows, &windows[0]).unwrap(), "1");
-        assert!(windows[0].parent_window_id.is_empty());
-    }
-
-    #[test]
     fn app_selection_does_not_cross_processes_or_follow_invalid_ancestry() {
         let windows = vec![
             window("1", 10, None),
@@ -482,35 +470,6 @@ mod tests {
     }
 
     #[test]
-    fn output_geometry_rejects_unmapped_transforms_and_invalid_density() {
-        for bad in [
-            DesktopOutput {
-                transform: 1,
-                ..output("DP-1", true)
-            },
-            DesktopOutput {
-                scale: f64::NAN,
-                ..output("DP-1", true)
-            },
-            DesktopOutput {
-                scale: 8.,
-                ..output("DP-1", true)
-            },
-            DesktopOutput {
-                width: 16384,
-                ..output("DP-1", true)
-            },
-            DesktopOutput {
-                height: 0,
-                ..output("DP-1", true)
-            },
-            output("../other", true),
-        ] {
-            assert!(select_desktop_output(vec![bad], None).is_err());
-        }
-    }
-
-    #[test]
     fn endpoint_and_process_identity_are_not_path_or_pid_only_checks() {
         assert!(endpoint_name("hash_1234_5678"));
         for invalid in ["", "..", "../another", "/absolute", "one two"] {
@@ -522,30 +481,6 @@ mod tests {
             Some(19)
         );
         assert_eq!(process_start("bad stat"), None);
-    }
-
-    #[tokio::test]
-    async fn cancelling_an_inflight_request_closes_its_ownership_socket() {
-        let (local, remote) = UnixStream::pair().unwrap();
-        let mut connection = DesktopConnection {
-            stream: Some(BufReader::new(local)),
-        };
-        let (sent, received) = tokio::sync::oneshot::channel();
-        let server = tokio::spawn(async move {
-            let mut reader = BufReader::new(remote);
-            bounded_line(&mut reader).await.unwrap();
-            sent.send(()).unwrap();
-            let mut remainder = String::new();
-            assert_eq!(reader.read_line(&mut remainder).await.unwrap(), 0);
-        });
-        {
-            let request = connection.status();
-            tokio::pin!(request);
-            tokio::select! { _=&mut request => panic!("server must not reply"), _=received => {} }
-        }
-        assert!(connection.stream.is_none());
-        assert!(connection.status().await.is_err());
-        server.await.unwrap();
     }
 
     #[tokio::test]

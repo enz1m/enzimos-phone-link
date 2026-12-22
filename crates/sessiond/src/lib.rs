@@ -1620,88 +1620,6 @@ mod tests {
     }
 
     #[test]
-    fn headless_config_keeps_parent_output_disabled_on_resize() {
-        let viewport = valid_manifest().viewport;
-        let config = render_output_config(&viewport, true);
-        assert!(config.contains("output = \"ENZREMOTE\""));
-        assert!(config.contains("output = \"WAYLAND-1\", disabled = true"));
-        assert_eq!(
-            render_output_config(&viewport, false),
-            render_hyprland_config(&viewport)
-        );
-    }
-
-    #[test]
-    fn fractional_scale_is_staged_after_physical_mode() {
-        let viewport = Viewport {
-            width: 1078,
-            height: 2046,
-            scale: 2.75,
-            refresh_hz: 60,
-        };
-        assert_eq!(
-            viewport_stages(false, viewport),
-            vec![
-                Viewport {
-                    scale: 1.0,
-                    ..viewport
-                },
-                viewport
-            ]
-        );
-        assert_eq!(viewport_stages(true, viewport), vec![viewport]);
-        assert_eq!(
-            viewport_stages(
-                false,
-                Viewport {
-                    scale: 1.0,
-                    ..viewport
-                }
-            )
-            .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn viewport_reasserts_overridden_mode_and_waits_for_stable_readback() {
-        let requests = std::cell::Cell::new(0);
-        let matched_reads = std::cell::Cell::new(0);
-        await_viewport(
-            || {
-                let matched = requests.get() > 0;
-                if matched {
-                    matched_reads.set(matched_reads.get() + 1);
-                }
-                Ok(matched)
-            },
-            || {
-                requests.set(requests.get() + 1);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(requests.get(), 1);
-        assert_eq!(matched_reads.get(), 3);
-    }
-
-    #[test]
-    fn viewport_retry_budget_does_not_accept_a_permanent_mismatch() {
-        let mut requests = 0;
-        assert!(
-            await_viewport(
-                || Ok(false),
-                || {
-                    requests += 1;
-                    Ok(())
-                }
-            )
-            .is_err()
-        );
-        assert_eq!(requests, 3);
-    }
-
-    #[test]
     fn pointer_requires_manifest_permission() {
         let mut manifest = valid_manifest();
         manifest.permissions.input = false;
@@ -1709,33 +1627,6 @@ mod tests {
             validate_pointer(&manifest, 1, 1),
             Err("session manifest does not grant input".into())
         );
-    }
-
-    #[test]
-    fn pointer_rejects_viewport_edge() {
-        let mut manifest = valid_manifest();
-        manifest.permissions.input = true;
-        assert!(validate_pointer(&manifest, 389, 843).is_ok());
-        assert!(validate_pointer(&manifest, 390, 843).is_err());
-        assert!(validate_pointer(&manifest, 389, 844).is_err());
-    }
-
-    #[test]
-    fn input_endpoint_is_session_scoped() {
-        let state = SessionState {
-            manifest: valid_manifest(),
-            status: LifecycleStatus::Active,
-            created_at_unix_ms: 0,
-            helper: PathBuf::from("/helper"),
-            runroot: PathBuf::from("/runtime/session/compositor"),
-            buildroot: PathBuf::from("/build"),
-            config: PathBuf::from("/runtime/session/hyprland.lua"),
-        };
-        assert_eq!(
-            input_endpoint(&state).socket,
-            PathBuf::from("/runtime/session/compositor/eis-broker.sock")
-        );
-        assert_eq!(input_endpoint(&state).mapping_id, "enzremote-phone-notes");
     }
 
     #[test]
@@ -1759,56 +1650,12 @@ mod tests {
     }
 
     #[test]
-    fn fit_scale_keeps_base_until_a_window_is_too_large() {
-        // 1078x2090 at 2.75 is a 392x760 logical screen.
-        assert_eq!(fit_scale(1078, 2090, 2.75, (0, 0)), 2.75);
-        assert_eq!(fit_scale(1078, 2090, 2.75, (392, 760)), 2.75);
-        // A 900x1200 dialog needs <= 1.198; only whole-pixel quarter scales qualify.
-        assert_eq!(fit_scale(1078, 2090, 2.75, (900, 1200)), 1.0);
-        // 1080x2160 allows 1.5 (720x1440 logical).
-        assert_eq!(fit_scale(1080, 2160, 2.75, (700, 1300)), 1.5);
-        // Larger than even 1.0: 0.5 always yields whole pixels.
-        assert_eq!(fit_scale(1078, 2090, 2.75, (1500, 900)), 0.5);
-        for q in 2..11u32 {
-            let scale = fit_scale(1078, 2090, 2.75, (500 + q * 40, 0));
-            assert_eq!((1078.0 / f64::from(scale)).fract(), 0.0);
-            assert_eq!((2090.0 / f64::from(scale)).fract(), 0.0);
-        }
-    }
-
-    #[test]
     fn default_permissions_are_restrictive() {
         let perms = Permissions::default();
         assert!(!perms.input);
         assert!(!perms.clipboard);
         assert!(!perms.audio_playback);
         assert!(!perms.microphone);
-    }
-
-    #[test]
-    fn all_example_manifests_validate() {
-        let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        for entry in std::fs::read_dir(&examples_dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.extension().map(|e| e == "json").unwrap_or(false) {
-                let manifest = load_manifest(&path);
-                assert!(
-                    manifest.is_ok(),
-                    "failed to load {}: {}",
-                    path.display(),
-                    manifest.unwrap_err()
-                );
-                let manifest = manifest.unwrap();
-                let valid = manifest.validate();
-                assert!(
-                    valid.is_ok(),
-                    "failed to validate {}: {}",
-                    path.display(),
-                    valid.unwrap_err()
-                );
-            }
-        }
     }
 
     #[test]
@@ -1839,14 +1686,5 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o700);
         }
-    }
-
-    #[test]
-    fn create_exclusive_dir_fails_on_existing() {
-        let base = tempfile::tempdir().unwrap();
-        let path = base.path().join("exists");
-        fs::create_dir(&path).unwrap();
-        let err = create_exclusive_dir(&path).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
     }
 }

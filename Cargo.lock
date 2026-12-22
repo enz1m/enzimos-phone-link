@@ -1108,7 +1108,6 @@ dependencies = [
  "iced",
  "nix 0.31.3",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]

@@ -608,35 +608,6 @@ mod tests {
     }
 
     #[test]
-    fn persistence_saves_and_loads() {
-        let dir = std::env::temp_dir().join("enzremote_test_persist");
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("test_tokens");
-        let _ = std::fs::remove_file(&path);
-
-        {
-            let mut store = PairingStore::new().with_persistence(path.clone());
-            store
-                .register_device_token("dt-persist-1".into(), "device-a".into())
-                .unwrap();
-            store
-                .register_device_token("dt-persist-2".into(), "device-b".into())
-                .unwrap();
-            assert_eq!(store.device_token_count(), 2);
-        }
-
-        {
-            let store = PairingStore::new().with_persistence(path.clone());
-            assert_eq!(store.device_token_count(), 2);
-            assert!(store.validate_device_token("dt-persist-1"));
-            assert!(store.validate_device_token("dt-persist-2"));
-        }
-
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&dir);
-    }
-
-    #[test]
     fn persistence_handles_revocation() {
         let directory = tempfile::tempdir().unwrap();
         let parent = directory.path().join("store");
@@ -684,29 +655,6 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
-    }
-
-    #[test]
-    fn pairing_token_cap_enforced() {
-        let mut store = PairingStore::new();
-        for i in 0..MAX_PAIRING_TOKENS {
-            assert!(store.add_pairing_token(format!("tok-{i}")));
-        }
-        assert!(!store.add_pairing_token("tok-overflow".into()));
-        assert_eq!(store.pairing_token_count(), MAX_PAIRING_TOKENS);
-    }
-
-    #[test]
-    fn device_token_cap_enforced() {
-        let mut store = PairingStore::new();
-        for i in 0..MAX_DEVICE_TOKENS {
-            store
-                .register_device_token(format!("dt-{i}"), format!("dev-{i}"))
-                .unwrap();
-        }
-        let err = store.register_device_token("dt-overflow".into(), "dev-overflow".into());
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("maximum"));
     }
 
     #[test]

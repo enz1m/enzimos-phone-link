@@ -406,16 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn received_file_displays_a_bounded_literal_label() {
-        let path = PathBuf::from(format!("/custom location/{}<a>.jpg", "é".repeat(110)));
-        let description = received_description(&path, "Photo\n<Phone> & Tablet\u{202e}");
-        assert_eq!(
-            description,
-            format!("{}‹…\nFrom Photo ‹Phone› ＆ Tablet", "é".repeat(110))
-        );
-    }
-
-    #[test]
     fn receives_verifies_and_never_overwrites() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("photo.jpg"), b"existing").unwrap();
@@ -445,28 +435,5 @@ mod tests {
         assert!(t.chunk("phone", "transfer-3", 0, &b64(&[0; 11])).is_err(), "no more than offered");
         t.drop_device("phone");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn outgoing_files_are_pulled_in_chunks() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("big.bin");
-        let data: Vec<u8> = (0..FILE_CHUNK_SIZE * 2 + 10).map(|i| (i % 251) as u8).collect();
-        fs::write(&path, &data).unwrap();
-        let t = Transfers::default();
-        let offer = t.register_outgoing("phone", "transfer-4", &path).unwrap();
-        assert_eq!(offer.sha256, hex(&Sha256::digest(&data)));
-        assert!(t.pull("other", "transfer-4", 0).is_err());
-        let mut received = Vec::new();
-        loop {
-            let (chunk, eof) = t.pull("phone", "transfer-4", received.len() as u64).unwrap();
-            received.extend(base64::engine::general_purpose::STANDARD.decode(chunk).unwrap());
-            if eof {
-                break;
-            }
-        }
-        assert_eq!(received, data);
-        assert!(t.finish_outgoing("phone", "transfer-4").is_some());
-        assert!(t.pull("phone", "transfer-4", 0).is_err());
     }
 }

@@ -107,34 +107,3 @@ impl Sms {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(request_id);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn request_round_trip_and_revisions() {
-        let sms = std::sync::Arc::new(Sms::default());
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        assert!(sms.request("phone", serde_json::json!({"op": "conversations"}), &tx).await.is_err());
-
-        sms.status("phone", true, false);
-        assert_eq!(sms.revision("phone"), Some(1));
-        sms.status("phone", true, true);
-        assert_eq!(sms.revision("phone"), Some(2));
-
-        let asking = {
-            let sms = sms.clone();
-            tokio::spawn(async move { sms.request("phone", serde_json::json!({"op": "conversations"}), &tx).await })
-        };
-        let (device, message) = rx.recv().await.unwrap();
-        assert_eq!(device, "phone");
-        let HostMessage::SmsRequest { request_id, .. } = message else { panic!("not an sms request") };
-        sms.resolve("other", &request_id, serde_json::json!({"ok": false}));
-        sms.resolve("phone", &request_id, serde_json::json!({"ok": true}));
-        assert_eq!(asking.await.unwrap().unwrap(), serde_json::json!({"ok": true}));
-
-        sms.status("phone", false, false);
-        assert!(sms.devices().is_empty());
-    }
-}

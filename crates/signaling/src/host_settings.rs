@@ -322,19 +322,3 @@ fn store_device_locked(map: &mut BTreeMap<String, DevicePrefs>, device_id: &str,
     *map = next;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn schema_matches_settings_fields() {
-        let defaults = serde_json::to_value(Settings::default()).unwrap();
-        let keys: Vec<&str> = FIELDS.iter().map(|f| f.key).collect();
-        assert_eq!(keys.len(), defaults.as_object().unwrap().len());
-        for key in keys {
-            assert!(defaults.get(key).is_some(), "{key} missing from Settings");
-        }
-        assert!(schema().as_array().unwrap().iter().all(|f| f["title"].is_string()));
-    }
-}

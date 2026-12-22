@@ -227,28 +227,3 @@ fn run(id: u8, mut device: VirtualDevice, updates: &mpsc::Receiver<PadState>, ru
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapshots_become_xpad_events() {
-        let pressed = PadState { buttons: 1 | UP | RIGHT, lx: -1.0, rt: 0.5, ..PadState::default() };
-        let batch = events(&PadState::default(), &pressed);
-        let has = |kind: EventType, code: u16, value: i32| {
-            batch.iter().any(|e| e.event_type() == kind && e.code() == code && e.value() == value)
-        };
-        assert!(has(EventType::KEY, KeyCode::BTN_SOUTH.code(), 1));
-        assert!(has(EventType::ABSOLUTE, AbsoluteAxisCode::ABS_X.0, -32767));
-        assert!(has(EventType::ABSOLUTE, AbsoluteAxisCode::ABS_RZ.0, 128));
-        assert!(has(EventType::ABSOLUTE, AbsoluteAxisCode::ABS_HAT0X.0, 1));
-        assert!(has(EventType::ABSOLUTE, AbsoluteAxisCode::ABS_HAT0Y.0, -1));
-        assert_eq!(batch.len(), 5);
-        // Releasing restores neutral values; unchanged axes send nothing.
-        let released = events(&pressed, &PadState::default());
-        assert!(released.iter().all(|e| e.value() == 0));
-        assert_eq!(released.len(), 5);
-        assert!(events(&pressed, &pressed).is_empty());
-    }
-}

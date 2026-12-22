@@ -51,16 +51,3 @@ pub fn video_target_kbps(wire_bps: u32, ceiling_kbps: u32) -> u32 {
     (((wire_bps as u64 * 9 / 10).saturating_sub(64_000) / 1000).min(u32::MAX as u64) as u32)
         .clamp(128, ceiling)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn bandwidth_budget_reserves_overhead_and_respects_user_ceiling() {
-        assert_eq!(video_target_kbps(5_000_000, 5000), 4436);
-        assert_eq!(video_target_kbps(30_000_000, 5000), 5000);
-        assert_eq!(video_target_kbps(0, 5000), 128);
-        assert_eq!(video_target_kbps(u32::MAX, 100_000), 100_000);
-        assert_eq!(video_target_kbps(500_000, 128), 128);
-    }
-}

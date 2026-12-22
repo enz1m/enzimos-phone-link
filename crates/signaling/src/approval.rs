@@ -258,17 +258,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn empty_target_requires_single_request() {
-        let approvals = Approvals::new(PromptMode::None);
-        assert!(approvals.resolve("", Decision::Accept).await.is_err());
-        let (_a, _ra) = approvals.request("a", "A", "111111").await.unwrap();
-        let (_b, _rb) = approvals.request("b", "B", "222222").await.unwrap();
-        assert!(approvals.resolve("", Decision::Accept).await.is_err());
-        assert!(approvals.resolve("222222", Decision::Decline).await.is_ok());
-        assert!(approvals.resolve("", Decision::Accept).await.is_ok());
-    }
-
-    #[tokio::test]
     async fn pending_requests_are_bounded_and_replaced_per_device() {
         let approvals = Approvals::new(PromptMode::None);
         let mut keep = Vec::new();

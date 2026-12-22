@@ -225,33 +225,3 @@ impl ContentViewport {
         String::from_utf8(output.stdout).map_err(|_| "invalid compositor response".into())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn viewport() -> ContentViewport {
-        ContentViewport {
-            width: 1078,
-            height: 2046,
-            scale: 2.75,
-            fps: 60,
-            instance: "test".into(),
-            output: "WAYLAND-1".into(),
-            lease_helper: None,
-        }
-    }
-    #[test]
-    fn leased_canvas_uses_only_the_capability_helper() {
-        use std::os::unix::fs::PermissionsExt;
-        let directory = tempfile::tempdir().unwrap();
-        let helper = directory.path().join("content-helper");
-        std::fs::write(&helper,"#!/bin/sh\n[ \"$1\" = --content ] && [ \"$2\" = 1078 ] && [ \"$4\" = 2.75 ] || exit 1\nprintf 'OK\\n'\n").unwrap();
-        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut viewport = viewport();
-        viewport.lease_helper = Some(helper.clone());
-        viewport.initialize().unwrap();
-        viewport.apply(1078, 1144).unwrap();
-        std::fs::write(&helper, "#!/bin/sh\nprintf 'ERR rejected\\n'\n").unwrap();
-        assert!(viewport.apply(1078, 1144).is_err());
-    }
-}

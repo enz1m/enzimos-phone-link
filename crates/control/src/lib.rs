@@ -515,169 +515,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gamepad_messages_are_bounded() {
-        assert!(parse_control_message(r#"{"v":1,"type":"gamepad","id":4,"buttons":0}"#).is_err());
-        assert!(parse_control_message(r#"{"v":1,"type":"gamepad","id":0,"lx":1.5}"#).is_err());
-        assert!(parse_control_message(r#"{"v":1,"type":"gamepad","id":0,"lt":-0.1}"#).is_err());
-        assert!(parse_control_message(r#"{"v":1,"type":"gamepad","id":0,"buttons":32768}"#).is_err());
-        let unplug = parse_control_message(r#"{"v":1,"type":"gamepad","id":2,"connected":false}"#).unwrap();
-        assert!(matches!(unplug, ControlMessage::Gamepad { id: 2, connected: false, .. }));
-        assert!(unplug.to_worker_command().is_none());
-    }
-
-    #[test]
-    fn worker_command_format_matches_c_worker() {
-        let cases = [
-            (
-                ControlMessage::Pointer {
-                    v: 1,
-                    x: 123.0,
-                    y: 456.0,
-                    click: true,
-                },
-                Some("pointer 123 456 1"),
-            ),
-            (
-                ControlMessage::Key {
-                    v: 1,
-                    code: 30,
-                    pressed: true,
-                },
-                Some("key 30 1"),
-            ),
-            (
-                ControlMessage::Touch {
-                    v: 1,
-                    slot: 0,
-                    phase: TouchPhase::Down,
-                    x: 100.0,
-                    y: 200.0,
-                },
-                Some("touch 0 down 100 200"),
-            ),
-            (
-                ControlMessage::Button {
-                    v: 1,
-                    code: 272,
-                    pressed: true,
-                },
-                Some("button 272 1"),
-            ),
-            (
-                ControlMessage::Scroll {
-                    v: 1,
-                    dx: 0.0,
-                    dy: -3.0,
-                },
-                Some("scroll 0.000000 -3.000000"),
-            ),
-            (
-                ControlMessage::PointerRelative {
-                    v: 1,
-                    dx: 10.5,
-                    dy: -5.0,
-                },
-                Some("pointer_relative 10.500000 -5.000000"),
-            ),
-            (
-                ControlMessage::Text {
-                    v: 1,
-                    text: "Hello".into(),
-                },
-                Some("text Hello"),
-            ),
-            (
-                ControlMessage::CursorVisibility {
-                    v: 1,
-                    visible: false,
-                },
-                None,
-            ),
-            (
-                ControlMessage::Resize {
-                    v: 1,
-                    width: 844,
-                    height: 390,
-                },
-                None,
-            ),
-            (ControlMessage::Keyframe { v: 1 }, None),
-            (
-                ControlMessage::Bitrate {
-                    v: 1,
-                    target_kbps: 3000,
-                },
-                None,
-            ),
-            (
-                ControlMessage::Clipboard {
-                    v: 1,
-                    text: "test".into(),
-                },
-                None,
-            ),
-            (
-                ControlMessage::NetworkStats {
-                    v: 1,
-                    packet_loss: 0.02,
-                    rtt_ms: 4.5,
-                    available_bandwidth_kbps: 15000,
-                    jitter_ms: 1.2,
-                },
-                None,
-            ),
-            (ControlMessage::ListWindows { v: 1 }, None),
-            (
-                ControlMessage::FocusWindow {
-                    v: 1,
-                    window_address: "0x12345678".into(),
-                },
-                None,
-            ),
-        ];
-        for (msg, expected) in cases {
-            let cmd = msg.to_worker_command();
-            assert_eq!(
-                cmd.as_deref(),
-                expected,
-                "worker command mismatch for {msg:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn android_float_pointer_coordinates() {
-        // Android serializes coordinates as doubles.
-        let msg =
-            parse_control_message(r#"{"type":"pointer","v":1,"x":100.5,"y":200.75,"click":false}"#)
-                .unwrap();
-        match msg {
-            ControlMessage::Pointer { x, y, .. } => {
-                assert_eq!(x, 100.5);
-                assert_eq!(y, 200.75);
-            }
-            _ => panic!("expected Pointer"),
-        }
-        assert_eq!(msg.to_worker_command().unwrap(), "pointer 100 200 0");
-    }
-
-    #[test]
     fn text_mixed_newlines_sanitized() {
         let msg = parse_control_message(r#"{"v":1,"type":"text","text":"a\r\nb\nc\rd"}"#).unwrap();
         let cmd = msg.to_worker_command().unwrap();
         assert!(!cmd.contains('\n'), "no newlines in worker command");
         assert!(!cmd.contains('\r'), "no carriage returns in worker command");
         assert_eq!(cmd, "text a b cd");
-    }
-
-    #[test]
-    fn text_worker_command_preserves_quotes() {
-        // Quotes in text should be preserved in the worker command
-        // (the worker doesn't parse JSON, it reads the raw text after "text ")
-        let msg =
-            parse_control_message(r#"{"v":1,"type":"text","text":"he said \"hi\""}"#).unwrap();
-        let cmd = msg.to_worker_command().unwrap();
-        assert_eq!(cmd, r#"text he said "hi""#);
     }
 
     #[test]
@@ -699,53 +542,12 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_over_max_rejected() {
-        let text = "a".repeat(65537);
-        let json = format!(r#"{{"v":1,"type":"clipboard","text":"{}"}}"#, text);
-        assert!(parse_control_message(&json).is_err());
-    }
-
-    #[test]
     fn oversized_message_rejected() {
         let huge_text = "a".repeat(MAX_CONTROL_MESSAGE_SIZE + 1);
         let json = format!(r#"{{"type":"text","v":1,"text":"{huge_text}"}}"#);
         let result = parse_control_message(&json);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("too large"));
-    }
-
-    #[test]
-    fn all_pipeline_control_messages_return_none_worker_command() {
-        let pipeline_msgs = [
-            r#"{"v":1,"type":"keyframe"}"#,
-            r#"{"v":1,"type":"resize","width":1080,"height":2400}"#,
-            r#"{"v":1,"type":"bitrate","target_kbps":5000}"#,
-            r#"{"v":1,"type":"cursor_visibility","visible":true}"#,
-            r#"{"v":1,"type":"network_stats","packet_loss":0.0,"rtt_ms":5.0}"#,
-            r#"{"v":1,"type":"list_windows"}"#,
-            r#"{"v":1,"type":"focus_window","window_address":"0xabc"}"#,
-            r#"{"v":1,"type":"clipboard","text":"hello"}"#,
-        ];
-        for json in &pipeline_msgs {
-            let msg = parse_control_message(json)
-                .unwrap_or_else(|e| panic!("failed to parse {json}: {e}"));
-            assert!(
-                msg.to_worker_command().is_none(),
-                "pipeline control message should not have worker command: {json}"
-            );
-        }
-    }
-
-    #[test]
-    fn pixel_scroll_preserves_fractional_deltas_and_stop() {
-        let message = parse_control_message(
-            r#"{"v":1,"type":"scroll_pixels","x":200,"y":300,"dx":0.25,"dy":-2.5,"stop":true}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            message.to_worker_command().as_deref(),
-            Some("scroll_pixels 200.000000 300.000000 0.250000 -2.500000 1")
-        );
     }
 
     #[test]

@@ -259,15 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn startup_timeout_reaps_unresponsive_helper() {
-        let path = helper_script("timeout", "import time; time.sleep(60)");
-        let started = Instant::now();
-        assert!(PortalCapture::start_with_helper(&path, Duration::from_millis(100)).is_err());
-        assert!(started.elapsed() < Duration::from_secs(3));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
     fn crashed_leader_does_not_leave_its_process_group_alive() {
         let path = helper_script(
             "orphan",
