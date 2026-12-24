@@ -57,7 +57,11 @@ pub fn lan_addresses() -> Vec<String> {
 /// network" switch and knows which providers are connected.
 const MESH_SERVICE: &str = "dev.enzim.Mesh1";
 const MESH_PATH: &str = "/dev/enzim/Mesh1";
-const MESH_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const MESH_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// For control requests: well below their client's reply timeout.
+pub const MESH_CONTROL_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+/// For a connecting phone, which replaces its saved addresses with the answer.
+pub const MESH_PHONE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const MESH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// IPv4 tunnel addresses to offer paired phones, from a `dev.enzim.Mesh1` `Query` reply.
@@ -97,25 +101,67 @@ async fn query_mesh() -> Option<serde_json::Value> {
 
 /// Private network (Tailscale, NetBird) addresses that a phone signed in to the same network
 /// can reach from anywhere. They are fallbacks for when the LAN addresses are out of reach;
-/// the certificate pin and pairing still decide who may connect. Empty when the private
-/// network service is absent or does not answer in time.
-pub async fn mesh_addresses() -> Vec<String> {
-    static CACHE: tokio::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> =
-        tokio::sync::Mutex::const_new(None);
-    let mut cache = CACHE.lock().await;
-    if let Some((at, addrs)) = cache.as_ref()
-        && at.elapsed() < MESH_CACHE_TTL
-    {
-        return addrs.clone();
+/// the certificate pin and pairing still decide who may connect. Returns the last known
+/// addresses when the private network service takes longer than `wait`.
+pub async fn mesh_addresses(wait: std::time::Duration) -> Vec<String> {
+    static CACHE: MeshCache = MeshCache::new();
+    CACHE.get(wait, query_mesh).await
+}
+
+struct MeshCache {
+    answer: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>,
+    query: tokio::sync::Mutex<()>,
+}
+
+impl MeshCache {
+    const fn new() -> Self {
+        Self {
+            answer: std::sync::Mutex::new(None),
+            query: tokio::sync::Mutex::const_new(()),
+        }
     }
-    let addrs = tokio::time::timeout(MESH_QUERY_TIMEOUT, query_mesh())
-        .await
-        .ok()
-        .flatten()
-        .map(|reply| advertised_mesh_addresses(&reply))
-        .unwrap_or_default();
-    *cache = Some((std::time::Instant::now(), addrs.clone()));
-    addrs
+
+    fn known(&self, max_age: std::time::Duration) -> Option<Vec<String>> {
+        let answer = self.answer.lock().unwrap_or_else(|e| e.into_inner());
+        answer
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < max_age)
+            .map(|(_, addrs)| addrs.clone())
+    }
+
+    /// A query slower than `wait` keeps running and serves later callers.
+    async fn get<F>(
+        &'static self,
+        wait: std::time::Duration,
+        query: impl FnOnce() -> F + Send + 'static,
+    ) -> Vec<String>
+    where
+        F: Future<Output = Option<serde_json::Value>> + Send,
+    {
+        if let Some(addrs) = self.known(MESH_CACHE_TTL) {
+            return addrs;
+        }
+        let task = tokio::spawn(async move {
+            let _running = self.query.lock().await;
+            if let Some(addrs) = self.known(MESH_CACHE_TTL) {
+                return addrs;
+            }
+            let addrs = tokio::time::timeout(MESH_QUERY_TIMEOUT, query())
+                .await
+                .ok()
+                .flatten()
+                .map(|reply| advertised_mesh_addresses(&reply))
+                .or_else(|| self.known(std::time::Duration::MAX))
+                .unwrap_or_default();
+            *self.answer.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((std::time::Instant::now(), addrs.clone()));
+            addrs
+        });
+        match tokio::time::timeout(wait, task).await {
+            Ok(addrs) => addrs.unwrap_or_default(),
+            Err(_) => self.known(std::time::Duration::MAX).unwrap_or_default(),
+        }
+    }
 }
 
 /// Identity published in the mDNS TXT record.
@@ -258,4 +304,29 @@ pub struct DiscoveredService {
     pub port: u16,
     pub addresses: Vec<String>,
     pub protocol_version: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_private_network_answer_does_not_delay_the_caller() {
+        static CACHE: MeshCache = MeshCache::new();
+        async fn slow() -> Option<serde_json::Value> {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            Some(serde_json::json!({
+                "phone_link": true,
+                "providers": [{"state": "connected", "phone_link": true, "addresses": ["100.64.0.7"]}],
+            }))
+        }
+        let start = tokio::time::Instant::now();
+        assert!(CACHE.get(MESH_CONTROL_WAIT, slow).await.is_empty());
+        assert_eq!(start.elapsed(), MESH_CONTROL_WAIT);
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert_eq!(CACHE.get(MESH_CONTROL_WAIT, slow).await, ["100.64.0.7"]);
+
+        CACHE.answer.lock().unwrap().as_mut().unwrap().0 -= MESH_CACHE_TTL;
+        assert_eq!(CACHE.get(MESH_PHONE_WAIT, slow).await, ["100.64.0.7"]);
+    }
 }

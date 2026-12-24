@@ -124,13 +124,13 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
             "tls": state.cert_fingerprint().is_some(),
             "fp": state.cert_fingerprint(),
             "addrs": crate::discovery::lan_addresses(),
-            "mesh_addrs": crate::discovery::mesh_addresses().await,
+            "mesh_addrs": crate::discovery::mesh_addresses(crate::discovery::MESH_CONTROL_WAIT).await,
         }),
         ControlRequest::PairCode => match state.mint_pairing_token().await {
             Ok((token, ttl)) => json!({
                 "ok": true,
                 "expires_in": ttl,
-                "payload": pairing_payload(state, &token, crate::discovery::mesh_addresses().await),
+                "payload": pairing_payload(state, &token, crate::discovery::mesh_addresses(crate::discovery::MESH_CONTROL_WAIT).await),
             }),
             Err(error) => json!({"ok": false, "error": error}),
         },

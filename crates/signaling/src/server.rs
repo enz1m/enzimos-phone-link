@@ -1646,7 +1646,7 @@ where
                                     device_token: device_token_for_ack.clone(),
                                     host_id: Some(state.identity.id.clone()),
                                     host_name: Some(state.identity.name.clone()),
-                                    mesh_addrs: crate::discovery::mesh_addresses().await,
+                                    mesh_addrs: crate::discovery::mesh_addresses(crate::discovery::MESH_PHONE_WAIT).await,
                                 };
                                 let json = serde_json::to_string(&ack)
                                     .map_err(|e| SignalingError::Serialization(e.to_string()))?;
