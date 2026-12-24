@@ -692,22 +692,24 @@ impl WebRtcPipeline {
                     }
                     src.push_str(&format!(" fd={fd}"));
                 }
+                // Capture only delivers changes. Repeat the last picture so that a phone that
+                // connects later, or lost a packet, still gets it.
+                // Some H.264 decoders wait for the following frame, so repeat those at the
+                // stream rate when the GPU encodes them.
+                let fps = std::env::var("ENZREMOTE_VIDEO_FPS")
+                    .ok()
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(60)
+                    .clamp(15, 240);
+                let hevc = std::env::var("ENZREMOTE_VIDEO_CODEC")
+                    .is_ok_and(|c| c.eq_ignore_ascii_case("hevc") || c.eq_ignore_ascii_case("h265"));
+                let keepalive = std::env::var("ENZREMOTE_KEEPALIVE_MS")
+                    .ok()
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(if hevc || !use_dmabuf { 100 } else { 1000 / fps })
+                    .clamp(4, 1000);
+                src.push_str(&format!(" keepalive-time={keepalive}"));
                 if use_dmabuf {
-                    // Repeat idle HEVC frames sparsely. Some H.264 decoders wait for
-                    // the following frame, so repeat those at the stream rate.
-                    let fps = std::env::var("ENZREMOTE_VIDEO_FPS")
-                        .ok()
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(60)
-                        .clamp(15, 240);
-                    let hevc = std::env::var("ENZREMOTE_VIDEO_CODEC")
-                        .is_ok_and(|c| c.eq_ignore_ascii_case("hevc") || c.eq_ignore_ascii_case("h265"));
-                    let keepalive = std::env::var("ENZREMOTE_KEEPALIVE_MS")
-                        .ok()
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(if hevc { 100 } else { 1000 / fps })
-                        .clamp(4, 1000);
-                    src.push_str(&format!(" keepalive-time={keepalive}"));
                     with_pipewire_size(src)
                 } else {
                     format!("{} ! videoconvert ! video/x-raw,format=I420", with_pipewire_size(src))
