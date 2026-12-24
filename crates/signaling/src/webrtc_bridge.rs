@@ -737,10 +737,10 @@ except FileNotFoundError:
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::sync::Notify;
 
-        let test_dir = std::env::temp_dir().join("enzremote-bridge-test");
-        let _ = std::fs::create_dir_all(&test_dir);
+        let fixture = tempfile::tempdir_in("/tmp").unwrap();
+        let test_dir = fixture.path();
 
-        let mock_script = write_mock_webrtc_server(&test_dir);
+        let mock_script = write_mock_webrtc_server(test_dir);
 
         // Use python3 to run the script (the bridge launches the binary directly,
         // so we wrap it with a shell script that invokes python3).
@@ -757,7 +757,7 @@ except FileNotFoundError:
                 .expect("failed to set permissions");
         }
 
-        let bridge = WebRtcBridge::new(wrapper.clone(), test_dir.clone());
+        let bridge = WebRtcBridge::new(wrapper.clone(), test_dir.to_path_buf());
 
         let offer_count = Arc::new(AtomicUsize::new(0));
         let ice_count = Arc::new(AtomicUsize::new(0));
@@ -844,8 +844,6 @@ except FileNotFoundError:
             stop_result.err()
         );
         assert!(!bridge.has_stream("test-session").await);
-
-        let _ = std::fs::remove_dir_all(&test_dir);
     }
 
     /// Write a mock server that crashes (exits immediately after READY + accept).

@@ -575,6 +575,14 @@ fn read_urandom(n: usize) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn private_dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap()
+    }
 
     #[test]
     fn consume_token_is_single_use() {
@@ -609,7 +617,7 @@ mod tests {
 
     #[test]
     fn persistence_handles_revocation() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = private_dir();
         let parent = directory.path().join("store");
         let path = parent.join("tokens");
         let mut store = PairingStore::new().with_persistence(path.clone());
@@ -636,66 +644,43 @@ mod tests {
 
     #[test]
     fn persistence_file_has_restricted_permissions() {
-        let dir = std::env::temp_dir().join("enzremote_test_perms");
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("test_perms_tokens");
-        let _ = std::fs::remove_file(&path);
-
+        let dir = private_dir();
+        let path = dir.path().join("tokens");
         let mut store = PairingStore::new().with_persistence(path.clone());
         store
             .register_device_token("dt-perm".into(), "device-p".into())
             .unwrap();
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "token file should be owner-only: {mode:o}");
-        }
-
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&dir);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "token file should be owner-only: {mode:o}");
     }
 
     #[test]
     fn persistence_rejects_world_readable_file() {
-        let dir = std::env::temp_dir().join("enzremote_test_bad_perms");
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("test_world_readable");
-        // Write with default 0644 perms (world-readable).
+        let dir = private_dir();
+        let path = dir.path().join("tokens");
         std::fs::write(&path, "dt-secret secret-device\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        let store = PairingStore::new().with_persistence(path.clone());
+        let store = PairingStore::new().with_persistence(path);
         assert_eq!(store.device_token_count(), 0);
-
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
     fn persistence_rejects_symlink() {
-        let dir = std::env::temp_dir().join("enzremote_test_symlink");
-        let _ = std::fs::create_dir_all(&dir);
-        let real_path = dir.join("real_tokens");
-        let link_path = dir.join("link_tokens");
-        let _ = std::fs::remove_file(&link_path);
-        let _ = std::fs::remove_file(&real_path);
-
-        // Create a real file with 0600 perms and a symlink to it.
+        let dir = private_dir();
+        let real_path = dir.path().join("real_tokens");
+        let link_path = dir.path().join("link_tokens");
         write_private_file(&real_path, b"dt-linked linked-device\n").unwrap();
         std::os::unix::fs::symlink(&real_path, &link_path).unwrap();
 
-        let store = PairingStore::new().with_persistence(link_path.clone());
+        let store = PairingStore::new().with_persistence(link_path);
         assert_eq!(store.device_token_count(), 0);
-
-        let _ = std::fs::remove_file(&link_path);
-        let _ = std::fs::remove_file(&real_path);
-        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
     fn persistence_preserves_certificate_pins_and_marks_legacy_unpinned() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_dir();
         let path = dir.path().join("device_tokens");
         let pin = "0123456789abcdef".repeat(4);
         let seed = format!(
