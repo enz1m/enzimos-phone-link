@@ -935,6 +935,11 @@ fn center_floating(state: &SessionState) -> Result<(), String> {
     Ok(())
 }
 
+/// Draw an app's screen again, so that capture gets a picture from an app that isn't changing.
+pub fn redraw(id: &str) -> Result<(), String> {
+    submit_viewport_rule(&read_state(id)?, "hl.dispatch(hl.dsp.force_renderer_reload())")
+}
+
 /// Zoom the app's screen out while a dialog is larger than it, and back once
 /// it closes, without changing the stream's pixel size. A dialog squeezed
 /// into a smaller screen is drawn shrunk but receives input at its real size,
@@ -1211,7 +1216,11 @@ where
         .args(arguments)
         .env("ENZUI_HYPR_CONFIG", &state.config)
         .env("ENZUI_HYPR_RUNROOT", &state.runroot)
-        .env("ENZUI_HYPR_BUILDROOT", &state.buildroot);
+        .env("ENZUI_HYPR_BUILDROOT", &state.buildroot)
+        .envs(private_screen_environment(
+            env::var("ENZUI_DESKTOP_SESSION").ok().as_deref(),
+            primary_render_node(),
+        ));
     if let Some(sink) = audio::session_sink(&state.runroot) {
         command.env("PULSE_SINK", sink);
     }
@@ -1230,11 +1239,39 @@ where
     if status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "compositor helper {} exited with {status}",
+        eprintln!(
+            "session {}: {} exited with {status}",
+            state.manifest.id,
             state.helper.display()
-        ))
+        );
+        Err("This app couldn't be opened on the computer. Try again.".into())
     }
+}
+
+/// In an installed desktop the helper would start a compositor on the computer's own seat, which
+/// the desktop already holds. Phone apps get a compositor without a seat or a window there.
+fn private_screen_environment(
+    desktop_session: Option<&str>,
+    render_node: Option<String>,
+) -> Vec<(&'static str, String)> {
+    match (desktop_session, render_node) {
+        (Some("installed"), Some(node)) => vec![
+            ("ENZUI_COMPOSITOR_BACKEND", "headless-only".into()),
+            ("ENZUI_RENDER_NODE", node),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// The render node of the graphics device that drives the desktop, else the first one.
+fn primary_render_node() -> Option<String> {
+    let nodes = render_nodes();
+    let drives_desktop = |node: &&String| {
+        let name = node.rsplit('/').next().unwrap_or_default();
+        fs::read_to_string(format!("/sys/class/drm/{name}/device/boot_vga"))
+            .is_ok_and(|value| value.trim() == "1")
+    };
+    nodes.iter().find(drives_desktop).or(nodes.first()).cloned()
 }
 
 fn start_input_broker(state: &SessionState) -> Result<UnixStream, String> {
@@ -1415,6 +1452,9 @@ hl.config({{
         disable_splash_rendering = true,
         force_default_wallpaper = 0,
         disable_scale_notification = true,
+        disable_watchdog_warning = true,
+        disable_hyprland_guiutils_check = true,
+        disable_xdg_env_checks = true,
     }},
     ecosystem = {{ no_update_news = true, no_donation_nag = true }},
 }})
@@ -1617,6 +1657,19 @@ mod tests {
             permissions: Permissions::default(),
             media: MediaPreferences::default(),
         }
+    }
+
+    #[test]
+    fn phone_apps_do_not_use_the_seat_of_an_installed_desktop() {
+        let node = || Some("/dev/dri/renderD128".to_string());
+        assert_eq!(
+            private_screen_environment(Some("installed"), node()),
+            [
+                ("ENZUI_COMPOSITOR_BACKEND", "headless-only".to_string()),
+                ("ENZUI_RENDER_NODE", "/dev/dri/renderD128".to_string()),
+            ]
+        );
+        assert!(private_screen_environment(None, node()).is_empty());
     }
 
     #[test]

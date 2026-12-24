@@ -191,6 +191,21 @@ async fn watch_desktop_control(state: &Arc<ServerState>, id: &str) {
     });
 }
 
+/// Capture only delivers changes, so an app that isn't moving would never give the stream a first picture.
+async fn redraw_until_offer(state: Arc<ServerState>, id: String) {
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if state.sessions.negotiation_state(&id) != Some(crate::sessions::NegotiationState::WaitingForOffer) {
+            return;
+        }
+        let session = id.clone();
+        if let Ok(Err(reason)) = tokio::task::spawn_blocking(move || phone_link_session::redraw(&session)).await {
+            eprintln!("session {id}: could not redraw for the stream: {reason}");
+            return;
+        }
+    }
+}
+
 /// How long an app may be missing (no process, no window) before its private
 /// session ends. Covers launchers that hand off to a child that maps later.
 const APP_GONE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -2383,6 +2398,7 @@ fn desktop_app_command(
             "MOZ_ENABLE_WAYLAND=1",
             "SDL_VIDEODRIVER=wayland,x11",
             "_JAVA_AWT_WM_NONREPARENTING=1",
+            "ENZUI_PRIVATE_SCREEN=1",
         ]
         .map(String::from),
     );
@@ -3665,6 +3681,10 @@ async fn handle_client_message(
                     session_id: session_id.clone(),
                     reason: "streaming or remote control is turned off on this computer".into(),
                 };
+            }
+
+            if !state.config.demo_mode && !state.sessions.is_desktop(session_id) && second_display.is_none() {
+                tokio::spawn(redraw_until_offer(Arc::clone(state), session_id.clone()));
             }
 
             HostMessage::StreamStarted {
