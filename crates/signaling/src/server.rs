@@ -1429,6 +1429,21 @@ async fn handle_connection(
     handle_stream(state, stream, peer, false, Handshake::new(None)).await
 }
 
+/// Phones that know the code show the computer as locked, older ones keep retrying.
+const CLOSE_LOCKED: u16 = 4423;
+
+fn locked_frame() -> CloseFrame {
+    CloseFrame { code: CloseCode::Library(CLOSE_LOCKED), reason: "Unlock the computer, then try again.".into() }
+}
+
+async fn refuse_locked<S>(sink: &mut S) -> Result<(), SignalingError>
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    let _ = sink.send(Message::Close(Some(locked_frame()))).await;
+    Err(SignalingError::AuthenticationFailed("the computer is locked".into()))
+}
+
 async fn handle_ws<S>(
     state: Arc<ServerState>,
     ws: tokio_tungstenite::WebSocketStream<S>,
@@ -1443,9 +1458,6 @@ where
         deadline,
         admission,
     } = handshake;
-    if !*state.session_access.borrow() {
-        return Err(SignalingError::AuthenticationFailed("Unlock the computer to connect a phone".into()));
-    }
     let (mut sink, mut source) = ws.split();
     audit::log_connect(peer);
 
@@ -1473,6 +1485,9 @@ where
                                 pairing_token,
                                 ..
                             }) => {
+                                if !*state.session_access.borrow() {
+                                    return refuse_locked(&mut sink).await;
+                                }
                                 handle_pair_request(
                                     &state,
                                     &mut sink,
@@ -1592,6 +1607,9 @@ where
                                             format!("rejected device_id: {device_id}"),
                                         ));
                                     }
+                                }
+                                if !*state.session_access.borrow() {
+                                    return refuse_locked(&mut sink).await;
                                 }
                                 let Ok(connection_slot) = state.connection_semaphore.clone().try_acquire_owned() else {
                                     let reject = HostMessage::HelloReject {
@@ -1868,7 +1886,7 @@ where
 
     loop {
         if !*state.session_access.borrow() {
-            let _ = sink.send(Message::Close(Some(CloseFrame { code: CloseCode::Policy, reason: "computer locked or session ended".into() }))).await;
+            let _ = sink.send(Message::Close(Some(locked_frame()))).await;
             return Ok(());
         }
         let next_message = source.next();
@@ -3908,7 +3926,7 @@ mod tests {
         // waiting for a phone message or its next keepalive.
         state.session_access.send_replace(false);
         let response = tokio::time::timeout(std::time::Duration::from_secs(2), ws.next()).await.unwrap().unwrap().unwrap();
-        assert!(matches!(response, Message::Close(Some(frame)) if frame.code == CloseCode::Policy));
+        assert!(matches!(response, Message::Close(Some(frame)) if frame.code == CloseCode::Library(CLOSE_LOCKED)));
 
         let _ = ws.close(None).await;
         let _ = server.await;
