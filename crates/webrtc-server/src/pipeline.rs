@@ -467,7 +467,8 @@ impl H264Encoder {
             }
             H264Encoder::X264 => {
                 let bitrate_kbps = bitrate / 1000;
-                let vbv_buf_ms = 1000 / fps.max(1);
+                // A whole picture doesn't fit in the budget of one frame and arrives as blocks.
+                let vbv_buf_ms = 4000 / fps.max(1);
                 format!(
                     "x264enc name=encoder bitrate={bitrate_kbps} \
                      tune=zerolatency speed-preset=superfast \
