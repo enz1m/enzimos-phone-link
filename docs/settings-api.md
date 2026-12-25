@@ -57,7 +57,8 @@ this ends running remote app sessions, so ask first.
 ## Apps phones opened here
 
 - `{"cmd":"sessions"}` → `sessions:[{session_id,app_id,app_name,device_id,device_name,
-  uptime_secs,streaming}]` (extra monitors are not listed).
+  uptime_secs,streaming,bus_name}]` (extra monitors are not listed). An app that
+  runs once at a time claims `bus_name` on the session bus.
   `views:[{id,kind,device_id,device_name,app_id?,app_name?}]` says what phones see
   or control now: `kind` is `desktop`, `control` (keyboard and pointer only) or
   `app`. `views_changed` is emitted when it changes, and `session_stop` also takes

@@ -68,6 +68,13 @@ pub struct Catalog {
     launchables: HashMap<String, Launchable>,
 }
 
+impl Catalog {
+    /// The name an app claims on the session bus if it runs once at a time.
+    pub fn bus_name(&self, id: &str) -> Option<&str> {
+        self.launchables.get(id)?.dbus_name.as_deref()
+    }
+}
+
 /// Rebuild when an applications directory changes (install, removal), and
 /// at least this often to catch entries edited in place.
 const CATALOG_TTL: Duration = Duration::from_secs(300);
