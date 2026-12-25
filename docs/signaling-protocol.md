@@ -512,6 +512,11 @@ message rate limit) drives the computer's own desktop: `{"kind":"move","dx","dy"
 Mutter's RemoteDesktop session (closed after 60 s idle or on disconnect);
 wlroots/Hyprland uses the `phone-link-input-wl` virtual pointer/keyboard helper.
 Answered with `ack`, or `error` when no backend is available.
+On enzimOS the input goes through the desktop portal, which asks the person at
+the computer first. Until then the `error` starts with `remote input: `. After a
+refusal, or when control is ended at the computer, it starts with
+`remote input stopped: `, and only `{"type":"remote_input_start","v":1}` (`ack`)
+asks again.
 
 ## Second display
 

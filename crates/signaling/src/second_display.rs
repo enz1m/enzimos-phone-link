@@ -7,11 +7,16 @@
 //!
 //! Desktop view: the same session records an existing monitor
 //! (`RecordMonitor`) instead, scaled down to the phone's size by the encoder
-//! pipeline; input coordinates are scaled back to monitor pixels.
+//! pipeline; input coordinates are scaled back to monitor pixels. On enzimOS
+//! the desktop's portal shares the monitor.
+
+use std::sync::Arc;
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use zbus::zvariant::{OwnedObjectPath, Value};
+
+use crate::portal_desktop::PortalDesktop;
 
 const RD: &str = "org.gnome.Mutter.RemoteDesktop";
 const SC: &str = "org.gnome.Mutter.ScreenCast";
@@ -29,9 +34,13 @@ pub enum DisplayEvent {
     Scroll { dx: f64, dy: f64 },
 }
 
+enum Backend {
+    Mutter { session: zbus::Proxy<'static>, stream: OwnedObjectPath },
+    Portal(Arc<PortalDesktop>),
+}
+
 pub struct VirtualDisplay {
-    session: zbus::Proxy<'static>,
-    stream: OwnedObjectPath,
+    backend: Backend,
     pub node: u32,
     /// PipeWire `object.serial` (what `pipewiresrc target-object` takes).
     pub serial: u64,
@@ -66,8 +75,25 @@ type DisplayState = (
     ModeProps,
 );
 
-/// Active monitors from Mutter's DisplayConfig, primary first.
+/// The monitors a phone can choose from, primary first.
 pub async fn monitors() -> Result<Vec<Monitor>, String> {
+    if crate::portal_desktop::supported() {
+        // The person at the computer picks the monitor there.
+        let desktop = crate::shared_desktop::DesktopTarget::current().await?.ok_or("the desktop is not running")?;
+        let output = desktop.output(None).await?;
+        let sideways = output.transform % 2 == 1;
+        return Ok(vec![Monitor {
+            connector: output.name.clone(),
+            name: output.name,
+            width: if sideways { output.height } else { output.width },
+            height: if sideways { output.width } else { output.height },
+            primary: true,
+        }]);
+    }
+    mutter_monitors().await
+}
+
+async fn mutter_monitors() -> Result<Vec<Monitor>, String> {
     let err = |e: zbus::Error| e.to_string();
     let connection = zbus::Connection::session().await.map_err(err)?;
     let config = zbus::Proxy::new(
@@ -113,7 +139,7 @@ static MONITORS: std::sync::Mutex<Option<(std::time::Instant, Vec<Monitor>)>> = 
 /// Last known monitors for `computer_info` (refreshed in the background at
 /// most every 5 s, so the synchronous info poll never waits for D-Bus).
 pub fn monitors_cached() -> Vec<Monitor> {
-    if !VirtualDisplay::supported() {
+    if !VirtualDisplay::supported() && !crate::portal_desktop::supported() {
         return Vec::new();
     }
     let mut cache = MONITORS.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,6 +176,22 @@ impl VirtualDisplay {
 
     pub async fn create(width: u32, height: u32) -> Result<Self, String> {
         Self::start(width, height, None).await
+    }
+
+    /// Show the monitor shared through the desktop's portal, at most `bound` pixels.
+    pub fn from_portal(desktop: PortalDesktop, bound: (u32, u32)) -> Result<Self, String> {
+        let screen = desktop.screen.ok_or("the computer shared no screen")?;
+        let (width, height) = fitted_size((screen.width, screen.height), bound);
+        Ok(Self {
+            backend: Backend::Portal(Arc::new(desktop)),
+            node: screen.node,
+            serial: screen.serial,
+            width,
+            height,
+            input_scale: f64::from(screen.width) / f64::from(width),
+            source_width: screen.width,
+            source_height: screen.height,
+        })
     }
 
     /// Show an existing monitor (`connector`, else the primary) at most
@@ -208,8 +250,7 @@ impl VirtualDisplay {
             None => (width, height),
         };
         Ok(Self {
-            session,
-            stream: stream_path,
+            backend: Backend::Mutter { session, stream: stream_path },
             node,
             serial,
             width: out_w,
@@ -221,7 +262,10 @@ impl VirtualDisplay {
     }
 
     pub async fn input(&self, events: &[DisplayEvent]) -> Result<(), String> {
-        let stream = self.stream.as_str();
+        let (session, stream) = match &self.backend {
+            Backend::Mutter { session, stream } => (session, stream.as_str()),
+            Backend::Portal(desktop) => return desktop.display_input(events, self.input_scale).await,
+        };
         let (w, h) = (f64::from(self.source_width - 1), f64::from(self.source_height - 1));
         let k = self.input_scale;
         let clamp = |x: f64, y: f64| ((x * k).clamp(0.0, w), (y * k).clamp(0.0, h));
@@ -229,36 +273,49 @@ impl VirtualDisplay {
             let result = match event {
                 DisplayEvent::Down { slot, x, y } => {
                     let (x, y) = clamp(*x, *y);
-                    self.session.call_method("NotifyTouchDown", &(stream, *slot, x, y)).await
+                    session.call_method("NotifyTouchDown", &(stream, *slot, x, y)).await
                 }
                 DisplayEvent::Move { slot, x, y } => {
                     let (x, y) = clamp(*x, *y);
-                    self.session.call_method("NotifyTouchMotion", &(stream, *slot, x, y)).await
+                    session.call_method("NotifyTouchMotion", &(stream, *slot, x, y)).await
                 }
-                DisplayEvent::Up { slot } => self.session.call_method("NotifyTouchUp", &(*slot,)).await,
+                DisplayEvent::Up { slot } => session.call_method("NotifyTouchUp", &(*slot,)).await,
                 DisplayEvent::Pointer { x, y } => {
                     let (x, y) = clamp(*x, *y);
-                    self.session.call_method("NotifyPointerMotionAbsolute", &(stream, x, y)).await
+                    session.call_method("NotifyPointerMotionAbsolute", &(stream, x, y)).await
                 }
                 DisplayEvent::Button { button, pressed } => {
-                    self.session.call_method("NotifyPointerButton", &(*button as i32, *pressed)).await
+                    session.call_method("NotifyPointerButton", &(*button as i32, *pressed)).await
                 }
-                DisplayEvent::Scroll { dx, dy } => self.session.call_method("NotifyPointerAxis", &(*dx, *dy, 1u32 << 2)).await,
+                DisplayEvent::Scroll { dx, dy } => session.call_method("NotifyPointerAxis", &(*dx, *dy, 1u32 << 2)).await,
             };
             result.map_err(|e| e.to_string())?;
         }
         Ok(())
     }
 
+    /// The approved portal session behind this display.
+    pub fn portal(&self) -> Option<&Arc<PortalDesktop>> {
+        match &self.backend {
+            Backend::Portal(desktop) => Some(desktop),
+            Backend::Mutter { .. } => None,
+        }
+    }
+
     /// Remove the virtual monitor.
     pub async fn stop(&self) {
-        let _ = self.session.call_method("Stop", &()).await;
+        match &self.backend {
+            Backend::Mutter { session, .. } => {
+                let _ = session.call_method("Stop", &()).await;
+            }
+            Backend::Portal(desktop) => desktop.close().await,
+        }
     }
 }
 
 /// `object.serial` of a PipeWire node id (`pw-dump`), retried briefly while
 /// the node appears.
-async fn node_serial(node: u32) -> Option<u64> {
+pub(crate) async fn node_serial(node: u32) -> Option<u64> {
     for _ in 0..10 {
         if let Ok(output) = tokio::process::Command::new("pw-dump").arg(node.to_string()).output().await
             && let Ok(objects) = serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout)

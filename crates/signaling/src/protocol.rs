@@ -227,6 +227,8 @@ pub enum ClientMessage {
     },
     /// Touchpad / keyboard / presenter input for the computer's desktop (`ack`).
     RemoteInput { v: u32, events: Vec<crate::desktop_input::InputEvent> },
+    /// Ask the computer for control again after `remote input stopped` (`ack`).
+    RemoteInputStart { v: u32 },
     /// Use the phone as an extra monitor of `width` x `height` pixels
     /// (`session_created`, then the usual `stream_start`). With `view`
     /// (hosts listing `monitors` in `computer_info`), show an existing monitor instead:
@@ -883,7 +885,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
                 return Err("client_nonce must be 16-64 hex characters".into());
             }
         }
-        ClientMessage::Unpair { v } | ClientMessage::AppList { v } => validate_version(*v)?,
+        ClientMessage::Unpair { v } | ClientMessage::AppList { v } | ClientMessage::RemoteInputStart { v } => validate_version(*v)?,
         ClientMessage::AppIcons { v, app_ids } => {
             validate_version(*v)?;
             if app_ids.is_empty() || app_ids.len() > 32 {

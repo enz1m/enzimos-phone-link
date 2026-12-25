@@ -4,7 +4,8 @@
 //! GNOME: Mutter's `org.gnome.Mutter.RemoteDesktop` session (what
 //! gnome-remote-desktop uses; GNOME shows its remote-control indicator while
 //! a session is open, so it closes after a minute without input).
-//! wlroots / Hyprland (enzimOS): the `phone-link-input-wl` helper with the
+//! enzimOS: the RemoteDesktop portal, see `portal_desktop`.
+//! Other wlroots / Hyprland desktops: the `phone-link-input-wl` helper with the
 //! virtual pointer and keyboard protocols on the desktop's Wayland display.
 
 use std::sync::Arc;
@@ -46,7 +47,7 @@ pub enum MouseButton {
 }
 
 impl MouseButton {
-    fn code(self) -> i32 {
+    pub(crate) fn code(self) -> i32 {
         match self {
             Self::Left => BTN_LEFT,
             Self::Right => BTN_RIGHT,
@@ -204,7 +205,7 @@ async fn mutter_apply(session: &zbus::Proxy<'static>, events: &[InputEvent]) -> 
 }
 
 /// X keysym for a character (Latin-1 directly, the rest as Unicode keysyms).
-fn keysym(c: char) -> u32 {
+pub(crate) fn keysym(c: char) -> u32 {
     match c {
         '\n' => 0xff0d,
         '\t' => 0xff09,

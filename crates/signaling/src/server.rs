@@ -565,6 +565,11 @@ pub struct ServerState {
     media: tokio::sync::OnceCell<Option<crate::media::Media>>,
     /// Remote input into the computer's desktop (created on first use).
     desktop_input: std::sync::OnceLock<Arc<crate::desktop_input::DesktopInput>>,
+    controls: Arc<crate::portal_desktop::Controls>,
+    /// Phones whose desktop view waits for an answer at the computer, with the
+    /// view they want now. The question stays open when a phone gives up, so a
+    /// retry uses it instead of stacking another one.
+    asking_views: std::sync::Mutex<HashMap<String, Option<WantedView>>>,
     /// Phones used as extra monitors, by session ID (with their device).
     second_displays: tokio::sync::Mutex<HashMap<String, (String, Arc<crate::second_display::VirtualDisplay>)>>,
     /// Phone screens / cameras streaming to this computer.
@@ -684,6 +689,8 @@ impl ServerState {
             phone_status: std::sync::Mutex::new(HashMap::new()),
             media: tokio::sync::OnceCell::new(),
             desktop_input: std::sync::OnceLock::new(),
+            controls: Arc::default(),
+            asking_views: std::sync::Mutex::new(HashMap::new()),
             second_displays: tokio::sync::Mutex::new(HashMap::new()),
             uplinks: crate::uplink::Uplinks::default(),
             sms: crate::sms::Sms::default(),
@@ -975,6 +982,8 @@ impl ServerState {
         }
         if self.input_devices.lock().unwrap_or_else(|error| error.into_inner()).remove(device_id)
             && let Some(input) = self.desktop_input.get() { input.close().await; }
+        self.controls.close(device_id).await;
+        self.stop_asking(device_id, None);
         let owned: Vec<_> = self.session_owners.lock().await.iter().filter(|(_, owner)| owner.as_str() == device_id).map(|(id, _)| id.clone()).collect();
         for id in owned {
             let _ = self.webrtc_bridge.stop_stream(&id).await;
@@ -982,6 +991,26 @@ impl ServerState {
             if self.sessions.is_desktop(&id) { let _ = self.sessions.stop_stream_only(id.clone()).await; }
             self.send_to_device(device_id, HostMessage::StreamStopped { v: protocol::PROTOCOL_VERSION, session_id: id, reason: Some("Phone access changed".into()) }).await;
         }
+    }
+
+    /// The person at the computer ended a desktop view.
+    async fn view_ended(&self, device_id: &str, session_id: &str, portal: &Arc<crate::portal_desktop::PortalDesktop>) {
+        self.controls.ended(device_id, portal).await;
+        let Some((_, display)) = self.second_displays.lock().await.remove(session_id) else { return };
+        let reason = Some(crate::portal_desktop::ENDED.into());
+        self.send_to_device(device_id, HostMessage::StreamStopped { v: protocol::PROTOCOL_VERSION, session_id: session_id.to_owned(), reason }).await;
+        let _ = self.webrtc_bridge.stop_stream(session_id).await;
+        display.stop().await;
+        self.sessions.remove(session_id);
+        self.session_owners.lock().await.remove(session_id);
+    }
+
+    /// Give up a desktop view nobody has answered yet.
+    fn stop_asking(&self, device_id: &str, session_id: Option<&str>) -> bool {
+        let mut views = self.asking_views.lock().unwrap_or_else(|error| error.into_inner());
+        views.get_mut(device_id).is_some_and(|wanted| {
+            wanted.take_if(|view| session_id.is_none_or(|id| id == view.session_id)).is_some()
+        })
     }
 
     /// Publish an event to `watch` subscribers (dropped when nobody listens).
@@ -1771,6 +1800,8 @@ where
         if used_input && let Some(input) = state.desktop_input.get() {
             input.close().await;
         }
+        state.controls.close(&device_id).await;
+        state.stop_asking(&device_id, None);
         if let Some(notifications) = state.notifications.get() {
             notifications.drop_device(&device_id).await;
         }
@@ -2397,7 +2428,7 @@ fn required_feature(message: &ClientMessage) -> Option<crate::host_settings::Fea
         ClientMessage::FileOffer { .. } | ClientMessage::FileChunk { .. } | ClientMessage::FileComplete { .. } => Some(Feature::Files),
         ClientMessage::Clipboard { .. } => Some(Feature::Clipboard),
         ClientMessage::PhoneNotification { .. } => Some(Feature::Notifications),
-        ClientMessage::RemoteInput { .. } | ClientMessage::SecondDisplayStart { .. } | ClientMessage::DisplayInput { .. } | ClientMessage::DesktopAttach { .. } => {
+        ClientMessage::RemoteInput { .. } | ClientMessage::RemoteInputStart { .. } | ClientMessage::SecondDisplayStart { .. } | ClientMessage::DisplayInput { .. } | ClientMessage::DesktopAttach { .. } => {
             Some(Feature::RemoteControl)
         }
         ClientMessage::UplinkStart { .. } => Some(Feature::PhoneVideo),
@@ -2408,6 +2439,74 @@ fn required_feature(message: &ClientMessage) -> Option<crate::host_settings::Fea
         | ClientMessage::Sdp { .. }
         | ClientMessage::Ice { .. } => Some(Feature::AppStreaming),
         _ => None,
+    }
+}
+
+struct WantedView {
+    session_id: String,
+    size: (u32, u32),
+}
+
+async fn present_display(
+    state: &Arc<ServerState>,
+    device_id: &str,
+    session_id: &str,
+    display: Result<crate::second_display::VirtualDisplay, String>,
+    view: bool,
+) -> HostMessage {
+    match display {
+        Ok(display) => {
+            let still_allowed = crate::host_settings::allowed(
+                device_id,
+                crate::host_settings::Feature::RemoteControl,
+            ) && (!view
+                || crate::host_settings::allowed(
+                    device_id,
+                    crate::host_settings::Feature::AppStreaming,
+                ));
+            if !still_allowed {
+                display.stop().await;
+                return HostMessage::SessionError {
+                    v: protocol::PROTOCOL_VERSION,
+                    session_id: session_id.to_owned(),
+                    reason: "streaming or remote control is turned off on this computer".into(),
+                };
+            }
+            let (width, height) = (display.width, display.height);
+            if let Err(reason) = state.sessions.create_demo(session_id.to_owned(), width, height) {
+                display.stop().await;
+                return HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.to_owned(), reason };
+            }
+            state.sessions.set_device_id(session_id, device_id);
+            state.session_owners.lock().await.insert(session_id.to_owned(), device_id.into());
+            eprintln!(
+                "{}: {width}x{height} (source {}x{}) for {device_id} (PipeWire node {})",
+                if view { "desktop view" } else { "second display" },
+                display.source_width,
+                display.source_height,
+                display.node
+            );
+            let portal = display.portal().cloned();
+            state.second_displays.lock().await.insert(session_id.to_owned(), (device_id.to_owned(), Arc::new(display)));
+            if let Some(portal) = portal {
+                state.controls.adopt(device_id, Arc::clone(&portal)).await;
+                let (host, phone, session) = (Arc::downgrade(state), device_id.to_owned(), session_id.to_owned());
+                tokio::spawn(async move {
+                    if portal.ended().await && let Some(host) = host.upgrade() {
+                        host.view_ended(&phone, &session, &portal).await;
+                    }
+                });
+            }
+            HostMessage::SessionCreated {
+                v: protocol::PROTOCOL_VERSION,
+                session_id: session_id.to_owned(),
+                width,
+                height,
+                scale: 1.0,
+                refresh_hz: 60,
+            }
+        }
+        Err(reason) => HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.to_owned(), reason },
     }
 }
 
@@ -2557,6 +2656,27 @@ async fn handle_client_message(
                 None => HostMessage::Error { v: protocol::PROTOCOL_VERSION, reason: "media control unavailable".into() },
             }
         }
+        ClientMessage::RemoteInput { events, .. } if crate::portal_desktop::supported() => {
+            let asking = state.asking_views.lock().unwrap_or_else(|error| error.into_inner()).contains_key(device_id);
+            let applied = if asking {
+                Err((false, crate::portal_desktop::WAITING.to_owned()))
+            } else {
+                state.controls.apply(device_id, events).await
+            };
+            match applied {
+                Ok(()) => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
+                Err((stopped, reason)) => HostMessage::Error {
+                    v: protocol::PROTOCOL_VERSION,
+                    reason: format!("{}: {reason}", if stopped { "remote input stopped" } else { "remote input" }),
+                },
+            }
+        }
+        ClientMessage::RemoteInputStart { .. } => {
+            if crate::portal_desktop::supported() {
+                state.controls.start(device_id).await;
+            }
+            HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
+        }
         ClientMessage::RemoteInput { events, .. } => {
             let input = state.desktop_input.get_or_init(crate::desktop_input::DesktopInput::new);
             state.input_devices.lock().unwrap_or_else(|e| e.into_inner()).insert(device_id.to_owned());
@@ -2569,67 +2689,60 @@ async fn handle_client_message(
             if state.sessions.negotiation_state(session_id).is_some() {
                 return HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason: "session already exists".into() };
             }
-            let (width, height) = (*width & !1, *height & !1);
-            let display = if *view {
-                crate::second_display::VirtualDisplay::view_monitor(output.as_deref(), (width, height)).await
-            } else {
-                crate::second_display::VirtualDisplay::create(width, height).await
-            };
-            match display {
-                Ok(display) => {
-                    let still_allowed = crate::host_settings::allowed(
-                        device_id,
-                        crate::host_settings::Feature::RemoteControl,
-                    ) && (!*view
-                        || crate::host_settings::allowed(
-                            device_id,
-                            crate::host_settings::Feature::AppStreaming,
-                        ));
-                    if !still_allowed {
-                        display.stop().await;
-                        return HostMessage::SessionError {
-                            v: protocol::PROTOCOL_VERSION,
-                            session_id: session_id.clone(),
-                            reason: "streaming or remote control is turned off on this computer".into(),
-                        };
-                    }
-                    let (width, height) = (display.width, display.height);
-                    if let Err(reason) = state.sessions.create_demo(session_id.clone(), width, height) {
-                        display.stop().await;
-                        return HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason };
-                    }
-                    state.sessions.set_device_id(session_id, device_id);
-                    state.session_owners.lock().await.insert(session_id.clone(), device_id.into());
-                    eprintln!(
-                        "{}: {width}x{height} (source {}x{}) for {device_id} (PipeWire node {})",
-                        if *view { "desktop view" } else { "second display" },
-                        display.source_width,
-                        display.source_height,
-                        display.node
-                    );
-                    state.second_displays.lock().await.insert(session_id.clone(), (device_id.to_owned(), Arc::new(display)));
-                    HostMessage::SessionCreated {
-                        v: protocol::PROTOCOL_VERSION,
-                        session_id: session_id.clone(),
-                        width,
-                        height,
-                        scale: 1.0,
-                        refresh_hz: 60,
-                    }
-                }
-                Err(reason) => HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason },
+            let size = (*width & !1, *height & !1);
+            if !*view || !crate::portal_desktop::supported() {
+                let display = if *view {
+                    crate::second_display::VirtualDisplay::view_monitor(output.as_deref(), size).await
+                } else {
+                    crate::second_display::VirtualDisplay::create(size.0, size.1).await
+                };
+                return present_display(state, device_id, session_id, display, *view).await;
             }
+            let view = WantedView { session_id: session_id.clone(), size };
+            let asked = state.asking_views.lock().unwrap_or_else(|error| error.into_inner())
+                .insert(device_id.to_owned(), Some(view)).is_some();
+            if !asked {
+                let (host, phone) = (Arc::clone(state), device_id.to_owned());
+                tokio::spawn(async move {
+                    let question = crate::portal_desktop::question().await;
+                    let waiting = matches!(host.asking_views.lock().unwrap_or_else(|error| error.into_inner()).get(&phone), Some(Some(_)));
+                    let answer = if waiting {
+                        crate::portal_desktop::PortalDesktop::open(true).await
+                    } else {
+                        Err(String::new())
+                    };
+                    drop(question);
+                    let wanted = host.asking_views.lock().unwrap_or_else(|error| error.into_inner()).remove(&phone).flatten();
+                    match (wanted, answer) {
+                        (Some(view), answer) => {
+                            let display = answer.and_then(|desktop| {
+                                crate::second_display::VirtualDisplay::from_portal(desktop, view.size)
+                            });
+                            let reply = present_display(&host, &phone, &view.session_id, display, true).await;
+                            host.send_to_device(&phone, reply).await;
+                        }
+                        (None, Ok(desktop)) => desktop.close().await,
+                        (None, Err(_)) => {}
+                    }
+                });
+            }
+            HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
         }
         ClientMessage::DisplayInput { session_id, events, .. } => {
             let display = state.second_displays.lock().await.get(session_id)
                 .filter(|(owner, _)| owner == device_id)
                 .map(|(_, display)| Arc::clone(display));
             match display {
-                Some(display) => match display.input(events).await {
-                    Ok(()) => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
-                    Err(reason) => HostMessage::Error { v: protocol::PROTOCOL_VERSION, reason },
+                Some(display) => match (display.input(events).await, display.portal()) {
+                    (Err(_), Some(portal)) => {
+                        state.view_ended(device_id, session_id, portal).await;
+                        HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
+                    }
+                    (Err(reason), None) => HostMessage::Error { v: protocol::PROTOCOL_VERSION, reason },
+                    (Ok(()), _) => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
                 },
-                None => HostMessage::SessionError { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason: "no such display".into() },
+                // Touches can still arrive after the computer ended the view.
+                None => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
             }
         }
         ClientMessage::UplinkStart { uplink_id, kind, sdp, .. } => {
@@ -3175,6 +3288,9 @@ async fn handle_client_message(
         }
         ClientMessage::SessionStop { session_id, .. } => {
             audit::log_session_stop(device_id, session_id);
+            if state.stop_asking(device_id, Some(session_id)) {
+                return HostMessage::SessionStopped { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason: None };
+            }
             let owner = state.session_owners.lock().await.get(session_id).cloned();
             if owner.as_deref() != Some(device_id) {
                 return HostMessage::SessionError {
@@ -3194,6 +3310,9 @@ async fn handle_client_message(
             }
             let display = state.second_displays.lock().await.remove(session_id);
             if let Some((_, display)) = display {
+                if let Some(portal) = display.portal() {
+                    state.controls.forget(device_id, portal).await;
+                }
                 display.stop().await;
                 state.sessions.remove(session_id);
                 state.session_owners.lock().await.remove(session_id);

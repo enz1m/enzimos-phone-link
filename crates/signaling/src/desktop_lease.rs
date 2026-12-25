@@ -122,7 +122,7 @@ impl DesktopAppSession {
         }
         self.target.installation()?;
         let capture_tool = std::env::var_os("ENZREMOTE_WINDOW_SNAPSHOT_HELPER").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/usr/lib/enzimos-desktop/bin/window-snapshot"));
-        let placeholder_tool = std::env::var_os("ENZREMOTE_PLACEHOLDER_HELPER").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/usr/lib/enzimos-desktop/bin/enzui-remote-placeholder"));
+        let placeholder_tool = crate::shared_desktop::placeholder_helper();
         if !capture_tool.is_file() || !placeholder_tool.is_file() {
             return Err("Desktop handoff helpers have not been built".into());
         }

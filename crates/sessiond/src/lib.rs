@@ -352,11 +352,9 @@ pub(crate) fn default_input_broker() -> Result<PathBuf, String> {
 }
 
 /// Path to the shared Hyprland compositor build directory.
-pub(crate) fn compositor_buildroot() -> Result<PathBuf, String> {
-    if let Some(path) = env::var_os("ENZREMOTE_COMPOSITOR_BUILD_DIR") {
-        return Ok(PathBuf::from(path));
-    }
-    Ok(PathBuf::from("/usr/lib/enzimos-desktop/compositor"))
+pub fn compositor_buildroot() -> PathBuf {
+    env::var_os("ENZREMOTE_COMPOSITOR_BUILD_DIR")
+        .map_or_else(|| PathBuf::from("/usr/lib/enzimos-desktop/compositor"), PathBuf::from)
 }
 
 /// Create a new session from a manifest, launching the compositor and app.
@@ -395,7 +393,7 @@ pub fn create_session(manifest: SessionManifest, helper: &Path) -> Result<Sessio
             .as_millis() as u64,
         helper: helper.to_path_buf(),
         runroot,
-        buildroot: compositor_buildroot()?,
+        buildroot: compositor_buildroot(),
         config,
     };
     write_state(&session_dir, &state)?;
