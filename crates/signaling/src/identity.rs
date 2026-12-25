@@ -138,6 +138,12 @@ pub fn random_hex(bytes: usize) -> String {
     }
 }
 
+/// Commitment the computer sends before it learns the phone's nonce. Someone
+/// relaying the connection then can't pick a nonce that produces a chosen code.
+pub fn nonce_commitment(host_nonce: &str) -> String {
+    sha256_hex(format!("enzremote-pair-commit-v1\n{host_nonce}").as_bytes())
+}
+
 /// Six-digit pairing verification code.
 ///
 /// Both sides derive it from the TLS certificate fingerprint each observes and
@@ -185,6 +191,10 @@ mod tests {
             verification_code("00FF", "client", "host")
         );
         assert_eq!(verification_code("00ff", "client", "host"), KNOWN_VECTOR);
+        assert_eq!(
+            nonce_commitment("host"),
+            "ce7d71b2482ec37ce2ff619a669968b199901a11da13f29bc7dc38443177064b"
+        );
     }
 
     const KNOWN_VECTOR: &str = "767855";

@@ -125,12 +125,25 @@ pub enum ClientMessage {
         v: u32,
         device_id: String,
         device_name: String,
-        /// Random client nonce (16-64 hex chars) bound into the verification code.
-        client_nonce: String,
+        /// Sent only with a pairing token, and by phones that don't know
+        /// `pair_nonce`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_nonce: Option<String>,
         /// One-time token from a host-displayed QR code. A valid token
         /// approves the request without a desktop prompt.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pairing_token: Option<String>,
+    },
+    /// The phone's part of the verification code, once it holds the
+    /// commitment from `pair_pending`.
+    PairNonce {
+        v: u32,
+        /// Random client nonce (32-64 hex chars).
+        client_nonce: String,
+    },
+    /// The person holding the phone saw the same code on the computer.
+    PairConfirm {
+        v: u32,
     },
     /// Forget this device on the host. The host revokes its credential and
     /// closes the connection after `unpaired`.
@@ -371,8 +384,16 @@ pub enum HostMessage {
         v: u32,
         host_id: String,
         host_name: String,
-        host_nonce: String,
+        /// [`nonce_commitment`](crate::identity::nonce_commitment) of the
+        /// nonce that `pair_code` discloses.
+        nonce_commitment: String,
         timeout_secs: u32,
+    },
+    /// The computer shows the code. The phone checks the nonce against the
+    /// commitment and shows it too.
+    PairCode {
+        v: u32,
+        host_nonce: String,
     },
     /// Final pairing decision. On acceptance the connection stays open and
     /// the client continues with `hello` using `device_token`.
@@ -853,8 +874,8 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
             v,
             device_id,
             device_name,
-            client_nonce,
             pairing_token,
+            ..
         } => {
             validate_version(*v)?;
             if let Some(token) = pairing_token
@@ -875,14 +896,17 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
             if device_name.len() > 256 {
                 return Err("device_name too long".into());
             }
-            if client_nonce.len() < 16
+        }
+        ClientMessage::PairNonce { v, client_nonce } => {
+            validate_version(*v)?;
+            if client_nonce.len() < 32
                 || client_nonce.len() > 64
                 || !client_nonce.bytes().all(|b| b.is_ascii_hexdigit())
             {
-                return Err("client_nonce must be 16-64 hex characters".into());
+                return Err("client_nonce must be 32-64 hex characters".into());
             }
         }
-        ClientMessage::Unpair { v } | ClientMessage::AppList { v } | ClientMessage::RemoteInputStart { v } => validate_version(*v)?,
+        ClientMessage::PairConfirm { v } | ClientMessage::Unpair { v } | ClientMessage::AppList { v } | ClientMessage::RemoteInputStart { v } => validate_version(*v)?,
         ClientMessage::AppIcons { v, app_ids } => {
             validate_version(*v)?;
             if app_ids.is_empty() || app_ids.len() > 32 {
@@ -1068,7 +1092,13 @@ fn validate_host_message(message: &HostMessage) -> Result<(), String> {
         HostMessage::HelloAck { v, .. } => {
             validate_version(*v)?;
         }
-        HostMessage::PairPending { v, host_nonce, .. } => {
+        HostMessage::PairPending { v, nonce_commitment, .. } => {
+            validate_version(*v)?;
+            if nonce_commitment.len() != 64 {
+                return Err("nonce_commitment must be 64 hex characters".into());
+            }
+        }
+        HostMessage::PairCode { v, host_nonce } => {
             validate_version(*v)?;
             if host_nonce.len() > 64 {
                 return Err("host_nonce too long".into());

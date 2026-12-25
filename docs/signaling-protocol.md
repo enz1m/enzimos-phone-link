@@ -33,12 +33,24 @@ admits unauthenticated loopback tools for development only.
 An unpaired phone sends `pair_request` instead of `hello`:
 
 ```json
-{"type":"pair_request","v":1,"device_id":"android-1a2b","device_name":"Phone","client_nonce":"<32 hex>"}
+{"type":"pair_request","v":1,"device_id":"android-1a2b","device_name":"Phone"}
 ```
 
-The host replies `pair_pending` (`host_id`, `host_name`, `host_nonce`,
-`timeout_secs`) and asks a person on the computer to approve it — a desktop
-notification with Pair/Decline actions, or `phone-link-signaling approve <code>`.
+The host replies `pair_pending` (`host_id`, `host_name`, `nonce_commitment`,
+`timeout_secs`), where `nonce_commitment` is
+`SHA-256("enzremote-pair-commit-v1\n" + host_nonce)` in hex. The phone answers
+once per connection with a random nonce of at least 32 hex characters:
+
+```json
+{"type":"pair_nonce","v":1,"client_nonce":"<32 hex>"}
+```
+
+The host then asks a person on the computer to approve the request — a desktop
+notification with Pair/Decline actions, or `phone-link-signaling approve <code>` —
+and only after that sends `{"type":"pair_code","v":1,"host_nonce":"<32 hex>"}`.
+The phone ends the pairing if that nonce doesn't match the commitment. A relay
+therefore can't search for a matching code: it learns the computer's code only
+after the computer has shown it. At most ten requests are shown in ten minutes.
 Both sides display a six-digit code:
 
 ```
@@ -47,13 +59,17 @@ code = u32_be(SHA-256("enzremote-pair-v1\n" + fp + "\n" + client_nonce + "\n" + 
 
 `fp` is the lowercase certificate fingerprint each side observes (empty over
 plaintext loopback), so a man-in-the-middle certificate yields different codes.
-The host answers `pair_result` (`accepted`, `device_token` or `reason`). After
+When the person holding the phone confirms that the codes match, it sends
+`{"type":"pair_confirm","v":1}`. The host issues a credential only after both the
+approval and the confirmation, and answers `pair_result` (`accepted`, `device_token` or `reason`). After
 acceptance the same connection continues with `hello` using that token. A
 decline starts a 30-second per-address cooldown; at most three requests wait
 at once and each times out after 120 seconds or when the phone disconnects.
 
 A host-displayed QR code (`phone-link-signaling pair`) carries a one-time
-`token`. Sending it as `pair_request.pairing_token` approves without a prompt.
+`token`. Sending it as `pair_request.pairing_token` approves without a prompt; the
+request then also carries a `client_nonce`. Without a token, a `client_nonce`
+marks an app that doesn't know this exchange, and the request is refused.
 QR payload (`v:2`): `id`, `name`, `host`, `addrs`, `port`, `token`, `tls`, `fp`, and
 `mesh_addrs` while the computer is connected to a private network (Tailscale or NetBird)
 and its "Phone Link over private network" switch is on.

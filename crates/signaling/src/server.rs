@@ -1578,7 +1578,7 @@ where
                                     peer,
                                     &device_id,
                                     &device_name,
-                                    &client_nonce,
+                                    client_nonce.is_some(),
                                     pairing_token.as_deref(),
                                     tls,
                                 )
@@ -2230,6 +2230,31 @@ where
 /// How long a declined peer must wait before requesting again.
 const PAIR_DECLINE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long the phone has to answer `pair_pending` with its nonce.
+const PAIR_NONCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn receive_client_nonce<S>(
+    source: &mut futures_util::stream::SplitStream<tokio_tungstenite::WebSocketStream<S>>,
+) -> Result<String, SignalingError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let received = tokio::time::timeout(PAIR_NONCE_TIMEOUT, async {
+        loop {
+            match source.next().await {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Text(text))) => return protocol::parse_client_message(&text).ok(),
+                _ => return None,
+            }
+        }
+    })
+    .await;
+    match received {
+        Ok(Some(ClientMessage::PairNonce { client_nonce, .. })) => Ok(client_nonce),
+        _ => Err(SignalingError::ConnectionError("pairing cancelled by client".into())),
+    }
+}
+
 /// Handle an unauthenticated `pair_request`. Returns `Ok(())` once the device
 /// holds a new credential (sent in `pair_result`); any other outcome closes
 /// the connection with an error.
@@ -2241,7 +2266,7 @@ async fn handle_pair_request<S>(
     peer: SocketAddr,
     device_id: &str,
     device_name: &str,
-    client_nonce: &str,
+    sent_nonce: bool,
     pairing_token: Option<&str>,
     tls: bool,
 ) -> Result<(), SignalingError>
@@ -2321,14 +2346,38 @@ where
                 ));
             }
         }
+        if sent_nonce {
+            send_host_message(
+                sink,
+                &refuse("update the app on this phone, or scan the QR code on the computer"),
+            )
+            .await;
+            audit::log_auth_reject(device_id, peer, "outdated_pairing");
+            return Err(SignalingError::AuthenticationFailed(
+                "pairing request from an outdated app".into(),
+            ));
+        }
         let host_nonce = crate::identity::random_hex(16);
+        let pending = HostMessage::PairPending {
+            v: protocol::PROTOCOL_VERSION,
+            host_id: state.identity.id.clone(),
+            host_name: state.identity.name.clone(),
+            nonce_commitment: crate::identity::nonce_commitment(&host_nonce),
+            timeout_secs: crate::approval::PAIR_REQUEST_TIMEOUT.as_secs() as u32,
+        };
+        if !send_host_message(sink, &pending).await {
+            return Err(SignalingError::ConnectionError(
+                "could not send pair_pending".into(),
+            ));
+        }
+        let client_nonce = receive_client_nonce(source).await?;
         // The fingerprint the client observed: none over plaintext loopback.
         let observed = if tls {
             state.cert_fingerprint.as_deref().unwrap_or("")
         } else {
             ""
         };
-        let code = crate::identity::verification_code(observed, client_nonce, &host_nonce);
+        let code = crate::identity::verification_code(observed, &client_nonce, &host_nonce);
         let (request_id, decision_rx) = match state
             .approvals
             .request(device_id, &device_name, &code)
@@ -2341,19 +2390,6 @@ where
             }
         };
         state.emit_event(serde_json::json!({"event": "pairing_pending", "device_id": device_id, "name": device_name, "code": code}));
-        let pending = HostMessage::PairPending {
-            v: protocol::PROTOCOL_VERSION,
-            host_id: state.identity.id.clone(),
-            host_name: state.identity.name.clone(),
-            host_nonce,
-            timeout_secs: crate::approval::PAIR_REQUEST_TIMEOUT.as_secs() as u32,
-        };
-        if !send_host_message(sink, &pending).await {
-            state.approvals.cancel(request_id).await;
-            return Err(SignalingError::ConnectionError(
-                "could not send pair_pending".into(),
-            ));
-        }
         AuditEntry::new(AuditEvent::Connect)
             .device_id(device_id)
             .peer(peer)
@@ -2363,17 +2399,37 @@ where
         state
             .approvals
             .spawn_prompt(request_id, device_name.clone(), code, done_rx);
+        // Only now: a relay that learns the code has already shown it to a person here.
+        let shown = HostMessage::PairCode { v: protocol::PROTOCOL_VERSION, host_nonce };
+        if !send_host_message(sink, &shown).await {
+            state.approvals.cancel(request_id).await;
+            let _ = done_tx.send(true);
+            return Err(SignalingError::ConnectionError("could not send pair_code".into()));
+        }
 
         let timeout = tokio::time::sleep(crate::approval::PAIR_REQUEST_TIMEOUT);
         tokio::pin!(timeout);
         tokio::pin!(decision_rx);
+        let mut confirmed = false;
+        let mut accepted = false;
         let decision = loop {
+            if accepted && confirmed {
+                break Some(crate::approval::Decision::Accept);
+            }
             tokio::select! {
-                decision = &mut decision_rx => break decision.ok(),
+                decision = &mut decision_rx, if !accepted => match decision {
+                    Ok(crate::approval::Decision::Accept) => accepted = true,
+                    other => break other.ok(),
+                },
                 _ = &mut timeout => break None,
                 message = source.next() => match message {
                     Some(Ok(Message::Ping(data))) => { let _ = sink.send(Message::Pong(data)).await; }
                     Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(Message::Text(text)))
+                        if matches!(protocol::parse_client_message(&text), Ok(ClientMessage::PairConfirm { .. })) =>
+                    {
+                        confirmed = true;
+                    }
                     // The phone cancelled, closed, or sent something unexpected.
                     _ => {
                         state.approvals.cancel(request_id).await;
@@ -2402,7 +2458,11 @@ where
             None => {
                 send_host_message(
                     sink,
-                    &refuse("no one approved the request on the computer in time"),
+                    &refuse(if accepted {
+                        "the code was not confirmed on the phone in time"
+                    } else {
+                        "no one approved the request on the computer in time"
+                    }),
                 )
                 .await;
                 return Err(SignalingError::AuthenticationFailed(
@@ -2907,7 +2967,10 @@ async fn handle_client_message(
                 icons,
             }
         }
-        ClientMessage::PairRequest { .. } | ClientMessage::Unpair { .. } => HostMessage::Error {
+        ClientMessage::PairRequest { .. }
+        | ClientMessage::PairNonce { .. }
+        | ClientMessage::PairConfirm { .. }
+        | ClientMessage::Unpair { .. } => HostMessage::Error {
             v: protocol::PROTOCOL_VERSION,
             reason: "already authenticated".into(),
         },
@@ -4197,6 +4260,31 @@ mod tests {
         }
     }
 
+    const PHONE_NONCE: &str = "00112233445566778899aabbccddeeff";
+
+    type ClientSocket =
+        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+    async fn send_pair_request(ws: &mut ClientSocket, id: &str, name: &str) {
+        let request =
+            format!(r#"{{"type":"pair_request","v":1,"device_id":"{id}","device_name":"{name}"}}"#);
+        ws.send(Message::Text(request.into())).await.unwrap();
+    }
+
+    /// Exchange nonces and return the code the phone shows.
+    async fn exchange_nonces(ws: &mut ClientSocket) -> String {
+        let HostMessage::PairPending { nonce_commitment, .. } = recv_host(ws).await else {
+            panic!("expected pair_pending");
+        };
+        let nonce = format!(r#"{{"type":"pair_nonce","v":1,"client_nonce":"{PHONE_NONCE}"}}"#);
+        ws.send(Message::Text(nonce.into())).await.unwrap();
+        let HostMessage::PairCode { host_nonce, .. } = recv_host(ws).await else {
+            panic!("expected pair_code");
+        };
+        assert_eq!(crate::identity::nonce_commitment(&host_nonce), nonce_commitment);
+        crate::identity::verification_code("", PHONE_NONCE, &host_nonce)
+    }
+
     async fn paired_server(
         config: ServerConfig,
     ) -> (
@@ -4235,22 +4323,8 @@ mod tests {
         let (state, addr, server) = paired_server(pairing_config()).await;
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-        ws.send(Message::Text(
-            r#"{"type":"pair_request","v":1,"device_id":"phone-a","device_name":"Test Phone","client_nonce":"00112233445566778899aabbccddeeff"}"#.into(),
-        ))
-        .await
-        .unwrap();
-        let HostMessage::PairPending {
-            host_id,
-            host_nonce,
-            ..
-        } = recv_host(&mut ws).await
-        else {
-            panic!("expected pair_pending");
-        };
-        assert_eq!(host_id, state.identity().id);
-        let expected =
-            crate::identity::verification_code("", "00112233445566778899aabbccddeeff", &host_nonce);
+        send_pair_request(&mut ws, "phone-a", "Test Phone").await;
+        let expected = exchange_nonces(&mut ws).await;
         let pending = state.approvals().list().await;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].code, expected);
@@ -4260,6 +4334,10 @@ mod tests {
             .resolve(&expected, crate::approval::Decision::Accept)
             .await
             .unwrap();
+        // Nothing is issued until the phone confirms the code too.
+        let early = tokio::time::timeout(std::time::Duration::from_millis(200), recv_host(&mut ws)).await;
+        assert!(early.is_err());
+        ws.send(Message::Text(r#"{"type":"pair_confirm","v":1}"#.into())).await.unwrap();
         let HostMessage::PairResult {
             accepted: true,
             device_token: Some(token),
@@ -4304,15 +4382,8 @@ mod tests {
         let (state, addr, server) = paired_server(pairing_config()).await;
         let url = format!("ws://{addr}");
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-        ws.send(Message::Text(
-            r#"{"type":"pair_request","v":1,"device_id":"phone-d","device_name":"D","client_nonce":"00112233445566778899aabbccddeeff"}"#.into(),
-        ))
-        .await
-        .unwrap();
-        assert!(matches!(
-            recv_host(&mut ws).await,
-            HostMessage::PairPending { .. }
-        ));
+        send_pair_request(&mut ws, "phone-d", "D").await;
+        exchange_nonces(&mut ws).await;
         state
             .approvals()
             .resolve("", crate::approval::Decision::Decline)
@@ -4326,12 +4397,7 @@ mod tests {
             }
         ));
         let (mut again, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-        again
-            .send(Message::Text(
-                r#"{"type":"pair_request","v":1,"device_id":"phone-d","device_name":"D","client_nonce":"00112233445566778899aabbccddeeff"}"#.into(),
-            ))
-            .await
-            .unwrap();
+        send_pair_request(&mut again, "phone-d", "D").await;
         assert!(matches!(
             recv_host(&mut again).await,
             HostMessage::PairResult {

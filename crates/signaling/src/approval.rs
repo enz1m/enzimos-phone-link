@@ -6,7 +6,7 @@
 //! bounded in number, time out, and are cancelled when the phone disconnects.
 
 use crate::desktop_notify::{self, Notice};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, oneshot, watch};
@@ -16,6 +16,11 @@ pub const PAIR_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Maximum simultaneously pending requests (limits notification spam).
 const MAX_PENDING: usize = 3;
+
+/// Every request shows a code, and each one is a guess for someone who relays
+/// the connection. More than this many within [`PROMPT_WINDOW`] are refused.
+const MAX_PROMPTS: usize = 10;
+const PROMPT_WINDOW: Duration = Duration::from_secs(600);
 
 /// Decision for a pending pairing request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +51,7 @@ struct Pending {
 pub struct Approvals {
     pending: Mutex<HashMap<u64, Pending>>,
     next_id: AtomicU64,
+    prompted: Mutex<VecDeque<Instant>>,
     prompt: PromptMode,
 }
 
@@ -76,6 +82,7 @@ impl Approvals {
         Self {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+            prompted: Mutex::new(VecDeque::new()),
             prompt,
         }
     }
@@ -97,6 +104,12 @@ impl Approvals {
         if pending.len() >= MAX_PENDING {
             return Err("too many pairing requests are waiting; try again shortly".into());
         }
+        let mut prompted = self.prompted.lock().await;
+        prompted.retain(|at| at.elapsed() < PROMPT_WINDOW);
+        if prompted.len() >= MAX_PROMPTS {
+            return Err("too many pairing attempts; scan the QR code on the computer, or wait ten minutes".into());
+        }
+        prompted.push_back(Instant::now());
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         pending.insert(
