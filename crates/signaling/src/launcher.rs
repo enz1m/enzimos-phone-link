@@ -490,6 +490,8 @@ fn build_catalog(env: &Environment) -> Catalog {
             let Some(launchable) = entry.launchable(&desktop_id, &path, env, &icons) else {
                 continue;
             };
+            // An app that also installs a desktop entry is listed once.
+            launchables.retain(|_, app| app.entry.kind != "iced" || app.command.first() != launchable.command.first());
             launchables.insert(launchable.entry.id.clone(), launchable);
         }
     }
