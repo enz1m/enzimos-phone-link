@@ -520,8 +520,10 @@ int main(int argc, char **argv) {
         viewport_width = (uint32_t)atoi(argv[1]);
         viewport_height = (uint32_t)atoi(argv[2]);
     }
+    /* Holding idle devices keeps the app focused while no phone is connected. */
+    int hold = argc == 4 && strcmp(argv[3], "hold") == 0;
     if (viewport_width == 0 || viewport_height == 0) {
-        fprintf(stderr, "usage: phone-link-input-wl [WIDTH HEIGHT]\n");
+        fprintf(stderr, "usage: phone-link-input-wl [WIDTH HEIGHT [hold]]\n");
         return 2;
     }
 
@@ -624,10 +626,11 @@ int main(int argc, char **argv) {
 
     printf("READY %ux%u\n", viewport_width, viewport_height);
     fflush(stdout);
+    while (hold && wl_display_dispatch(g.display) >= 0) {}
 
     size_t used = 0;
     int invalid_line = 0;
-    for (;;) {
+    while (!hold) {
         if (g.requested_output) {
             if (wl_display_dispatch_pending(g.display)<0 || g.output_lost) break;
             struct pollfd events[2] = {

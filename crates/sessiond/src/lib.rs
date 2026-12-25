@@ -1218,6 +1218,9 @@ fn start_session(state: &mut SessionState) -> Result<(), String> {
         render_session_config(state, &state.manifest.viewport)?,
     )
     .map_err(|e| format!("could not persist viewport config: {e}"))?;
+    if !compositor_alive {
+        hold_input_devices(state);
+    }
     if !pid_file_alive(&state.runroot.join("enzim-remote.pid")) {
         // The app's sound goes to its own sink, streamed to the phone.
         let _ = audio::ensure_sink(&state.runroot, &state.manifest.id, &state.manifest.id);
@@ -1235,6 +1238,25 @@ fn start_session(state: &mut SessionState) -> Result<(), String> {
 
     state.status = LifecycleStatus::Active;
     write_state(&session_dir, state)
+}
+
+/// Without any input device the compositor takes focus away from the app, and
+/// the first taps and letters after a reconnect would be lost.
+fn hold_input_devices(state: &SessionState) {
+    let helper = phone_link_webrtc_ipc::layout::helper("ENZREMOTE_INPUT_WL_HELPER", "phone-link-input-wl");
+    let viewport = &state.manifest.viewport;
+    let arguments = [
+        "app".into(),
+        "input-hold".into(),
+        "--".into(),
+        helper.into_os_string(),
+        viewport.width.to_string().into(),
+        viewport.height.to_string().into(),
+        "hold".into(),
+    ];
+    if let Err(error) = invoke_helper(state, arguments) {
+        eprintln!("session input devices are not held: {error}");
+    }
 }
 
 fn invoke_helper<I>(state: &SessionState, arguments: I) -> Result<(), String>
