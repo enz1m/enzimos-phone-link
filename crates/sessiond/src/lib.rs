@@ -29,6 +29,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const COMPOSITOR_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long an app gets to close its windows, and then to exit.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Current session manifest schema version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -690,6 +692,47 @@ pub fn audio_sink(id: &str) -> Option<String> {
     audio::session_sink(&state.runroot)
 }
 
+/// Asks the app to close its windows, as its close button does. False when a
+/// window stays open, usually to ask about unsaved work.
+pub fn close_app(id: &str) -> Result<bool, String> {
+    let Ok(state) = read_state(id) else { return Ok(true) };
+    let compositor = state.runroot.join("hyprland.pid");
+    if !pid_file_alive(&compositor) {
+        return Ok(true);
+    }
+    match close_windows(&state) {
+        Ok(false) => return Ok(false),
+        Err(error) if pid_file_alive(&compositor) => return Err(error),
+        Ok(true) | Err(_) => {}
+    }
+    // An app can still be saving after its last window is gone.
+    let deadline = Instant::now() + CLOSE_TIMEOUT;
+    while pid_file_alive(&state.runroot.join("enzim-remote.pid")) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(true)
+}
+
+fn close_windows(state: &SessionState) -> Result<bool, String> {
+    for address in window_addresses(state)? {
+        let selector = serde_json::to_string(&format!("address:{address}"))
+            .map_err(|error| format!("could not encode window selector: {error}"))?;
+        submit_viewport_rule(
+            state,
+            &format!("hl.dispatch(hl.dsp.window.close({{ window = {selector} }}))"),
+        )?;
+    }
+    let deadline = Instant::now() + CLOSE_TIMEOUT;
+    while !window_addresses(state)?.is_empty() {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(true)
+}
+
+/// Ends the app without asking it.
 pub fn stop_session(id: &str) -> Result<SessionState, String> {
     let mut state = read_state(id)?;
     if [
@@ -1327,14 +1370,17 @@ fn write_pid_file(path: &Path, pid: u32) -> Result<(), String> {
 fn app_present(state: &SessionState) -> bool {
     pid_file_alive(&state.runroot.join("enzim-remote.pid"))
         || (pid_file_alive(&state.runroot.join("hyprland.pid"))
-            && window_count(state).is_ok_and(|count| count > 0))
+            && window_addresses(state).is_ok_and(|windows| !windows.is_empty()))
 }
 
-fn window_count(state: &SessionState) -> Result<usize, String> {
+fn window_addresses(state: &SessionState) -> Result<Vec<String>, String> {
     let clients = compositor_query(state, "clients")?;
     let clients: Vec<serde_json::Value> = serde_json::from_str(&clients)
         .map_err(|error| format!("compositor returned invalid client JSON: {error}"))?;
-    Ok(clients.len())
+    Ok(clients
+        .iter()
+        .filter_map(|client| client["address"].as_str().map(str::to_owned))
+        .collect())
 }
 
 /// Last meaningful lines the app wrote before exiting (compositor and

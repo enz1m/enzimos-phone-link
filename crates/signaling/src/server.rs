@@ -1057,14 +1057,28 @@ impl ServerState {
         list
     }
 
-    /// Close a phone's app session from this computer (unsaved work in it is lost).
+    /// Close a phone's app session from this computer. An app that stays open keeps
+    /// running, but the phone no longer sees or controls it.
     pub async fn stop_phone_session(self: &Arc<Self>, session_id: &str) -> Result<(), String> {
         let owner = self.session_owners.lock().await.get(session_id).cloned().ok_or("no such app session")?;
-        let message = ClientMessage::SessionStop { v: protocol::PROTOCOL_VERSION, session_id: session_id.to_string() };
+        if self.webrtc_bridge.has_stream(session_id).await {
+            let _ = self.webrtc_bridge.stop_stream(session_id).await;
+            self.sessions.set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
+            self.send_to_device(&owner, HostMessage::StreamStopped {
+                v: protocol::PROTOCOL_VERSION,
+                session_id: session_id.to_string(),
+                reason: Some("ended at the computer".into()),
+            }).await;
+        }
+        let message = ClientMessage::SessionStop { v: protocol::PROTOCOL_VERSION, session_id: session_id.to_string(), force: false };
         match handle_client_message(self, &owner, &message).await {
             HostMessage::SessionStopped { .. } => {
                 self.emit_event(serde_json::json!({"event": "session_stopped", "session_id": session_id}));
                 Ok(())
+            }
+            HostMessage::SessionError { reason, .. } if reason.starts_with(crate::sessions::APP_STILL_OPEN) => {
+                eprintln!("session {session_id}: {reason}");
+                Err("The app is still open, perhaps to ask about unsaved work. Open it on the phone to finish.".into())
             }
             HostMessage::SessionError { reason, .. } => Err(reason),
             _ => Err("could not stop the session".into()),
@@ -1270,23 +1284,27 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
                     std::future::pending::<()>().await;
                 }
             } => {
-                let timeout = std::time::Duration::from_secs(state.config.session_timeout_secs);
-                let removed = state.sessions.gc_stale(timeout).await;
-                if !removed.is_empty() {
-                    // Clean up session ownership and WebRTC bridges for GC'd sessions.
-                    let mut owners = state.session_owners.lock().await;
-                    for id in &removed {
-                        owners.remove(id);
-                        let _ = state.webrtc_bridge.stop_stream(id).await;
-                        state.broadcast_event(HostMessage::SessionEvent {
-                            v: protocol::PROTOCOL_VERSION,
-                            session_id: id.clone(),
-                            event: protocol::SessionEventKind::GarbageCollected,
-                            detail: None,
-                        });
+                // Apps get time to save; new connections must not wait for that.
+                let state = Arc::clone(&state);
+                tokio::spawn(async move {
+                    let timeout = std::time::Duration::from_secs(state.config.session_timeout_secs);
+                    let removed = state.sessions.gc_stale(timeout).await;
+                    if !removed.is_empty() {
+                        // Clean up session ownership and WebRTC bridges for GC'd sessions.
+                        let mut owners = state.session_owners.lock().await;
+                        for id in &removed {
+                            owners.remove(id);
+                            let _ = state.webrtc_bridge.stop_stream(id).await;
+                            state.broadcast_event(HostMessage::SessionEvent {
+                                v: protocol::PROTOCOL_VERSION,
+                                session_id: id.clone(),
+                                event: protocol::SessionEventKind::GarbageCollected,
+                                detail: None,
+                            });
+                        }
+                        audit::log_session_gc(&removed);
                     }
-                    audit::log_session_gc(&removed);
-                }
+                });
             }
             _ = shutdown.recv() => {
                 eprintln!("signaling server shutting down");
@@ -3286,7 +3304,7 @@ async fn handle_client_message(
                 },
             }
         }
-        ClientMessage::SessionStop { session_id, .. } => {
+        ClientMessage::SessionStop { session_id, force, .. } => {
             audit::log_session_stop(device_id, session_id);
             if state.stop_asking(device_id, Some(session_id)) {
                 return HostMessage::SessionStopped { v: protocol::PROTOCOL_VERSION, session_id: session_id.clone(), reason: None };
@@ -3299,7 +3317,18 @@ async fn handle_client_message(
                     reason: "not the owner of this session".into(),
                 };
             }
-            // Stop the WebRTC bridge process first (if running) to prevent
+            // The phone keeps the picture while the app may ask something.
+            if !force
+                && !state.second_displays.lock().await.contains_key(session_id)
+                && let Err(reason) = state.sessions.close_app(session_id).await
+            {
+                return HostMessage::SessionError {
+                    v: protocol::PROTOCOL_VERSION,
+                    session_id: session_id.clone(),
+                    reason,
+                };
+            }
+            // Stop the WebRTC bridge process next (if running) to prevent
             // orphaned child processes that keep streaming after the session
             // is torn down.
             if state.webrtc_bridge.has_stream(session_id).await {
@@ -4378,6 +4407,7 @@ mod tests {
         let msg = ClientMessage::SessionStop {
             v: protocol::PROTOCOL_VERSION,
             session_id: "owned-session".into(),
+            force: false,
         };
         let response = handle_client_message(&state, "other-device", &msg).await;
         match response {

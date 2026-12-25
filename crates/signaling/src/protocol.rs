@@ -64,6 +64,9 @@ pub enum ClientMessage {
     SessionStop {
         v: u32,
         session_id: String,
+        /// End the app even if it does not close itself.
+        #[serde(default)]
+        force: bool,
     },
     /// Start streaming for a session (triggers WebRTC setup).
     StreamStart {
@@ -792,7 +795,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
             validate_version(*v)?;
             validate_session_id(session_id)?;
         }
-        ClientMessage::SessionStop { v, session_id } => {
+        ClientMessage::SessionStop { v, session_id, .. } => {
             validate_version(*v)?;
             validate_session_id(session_id)?;
         }

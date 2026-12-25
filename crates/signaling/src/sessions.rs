@@ -3,12 +3,15 @@ use crate::protocol::SessionInfo;
 use crate::shared_desktop::DesktopTarget;
 use phone_link_session::{
     Inspection, MediaPreferences, Permissions, SCHEMA_VERSION, SessionManifest, SessionSource,
-    Viewport, create_session, default_helper, inspect_session, resize_session_full, resume_session,
+    Viewport, close_app, create_session, default_helper, inspect_session, resize_session_full, resume_session,
     stop_session, stop_stream,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// Starts the reason of a stop that left the app running. The phone matches it.
+pub const APP_STILL_OPEN: &str = "app still open:";
 
 /// Owns private app processes and borrowed desktop-window leases.
 /// Stopping a borrowed source returns its window without terminating the app.
@@ -562,6 +565,20 @@ impl SessionManager {
         }
     }
 
+    /// Lets a private app close itself. Err when it stays open; it keeps running.
+    pub async fn close_app(&self, session_id: &str) -> Result<(), String> {
+        if self.is_desktop(session_id) {
+            return Ok(());
+        }
+        let id = session_id.to_owned();
+        match tokio::task::spawn_blocking(move || close_app(&id)).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => Err(format!("{APP_STILL_OPEN} it may be asking about unsaved work")),
+            Ok(Err(error)) => Err(format!("{APP_STILL_OPEN} {error}")),
+            Err(error) => Err(format!("{APP_STILL_OPEN} {error}")),
+        }
+    }
+
     /// Terminates owned private apps, but only releases borrowed desktop windows.
     pub async fn stop(&self, session_id: String) -> Result<(), String> {
         if let Some(desktop) = self.desktop_session(&session_id) {
@@ -746,6 +763,11 @@ impl SessionManager {
             if self.is_desktop(&id) {
                 let _ = self.stop(id.clone()).await;
                 removed.push(id);
+                continue;
+            }
+            if let Err(reason) = self.close_app(&id).await {
+                eprintln!("gc: keeping session {id}: {reason}");
+                self.touch(&id);
                 continue;
             }
             let id_clone = id.clone();
