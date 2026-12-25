@@ -50,6 +50,15 @@ pub struct DesktopWindow {
     pub floating: bool,
 }
 
+pub(crate) fn placeholder_helper() -> PathBuf {
+    std::env::var_os("ENZREMOTE_PLACEHOLDER_HELPER")
+        .map_or_else(|| PathBuf::from("/usr/lib/enzimos-desktop/bin/enzui-remote-placeholder"), PathBuf::from)
+}
+
+pub fn lending_supported() -> bool {
+    std::env::var_os("ENZREMOTE_DESKTOP_RUNROOT").is_some() && placeholder_helper().is_file()
+}
+
 fn app_window_root(windows: &[DesktopWindow], selected: &DesktopWindow) -> Result<String, String> {
     let mut current = selected;
     for _ in 0..32 {
@@ -176,8 +185,16 @@ impl DesktopTarget {
         Ok(root)
     }
 
-    /// Reads one explicitly selected desktop; missing configuration never selects the host implicitly.
+    /// The desktop, when it can lend its windows to a phone.
     pub async fn from_environment() -> Result<Option<Self>, String> {
+        if !lending_supported() {
+            return Ok(None);
+        }
+        Self::current().await
+    }
+
+    /// Reads one explicitly selected desktop; missing configuration never selects the host implicitly.
+    pub async fn current() -> Result<Option<Self>, String> {
         let Some(runroot) = std::env::var_os("ENZREMOTE_DESKTOP_RUNROOT") else {
             return Ok(None);
         };
@@ -186,7 +203,7 @@ impl DesktopTarget {
             .ok_or("XDG_RUNTIME_DIR is required for desktop control")?;
         let buildroot = std::env::var_os("ENZREMOTE_DESKTOP_BUILDROOT")
             .map(PathBuf::from)
-            .ok_or("ENZREMOTE_DESKTOP_BUILDROOT is required for desktop control")?;
+            .unwrap_or_else(phone_link_session::compositor_buildroot);
         Self::read(Path::new(&runroot), &runtime, buildroot)
             .await
             .map(Some)
