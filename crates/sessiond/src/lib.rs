@@ -1457,13 +1457,14 @@ hl.config({{
     ecosystem = {{ no_update_news = true, no_donation_nag = true }},
 }})
 
--- Main windows fill the phone. Dialogs float centered at their own size so
+-- Main windows fill the phone. They are maximized, not fullscreen: apps may
+-- hide their toolbars in fullscreen. Dialogs float centered at their own size so
 -- clicks land where they are drawn; the host zooms out when one is larger
 -- than the screen (see fit_windows).
 hl.window_rule({{
     name = "remote-app-surface",
     match = {{ class = ".*", float = false }},
-    fullscreen = true,
+    fullscreen_state = "1 1",
     border_size = 0,
     rounding = 0,
     decorate = false,

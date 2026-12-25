@@ -2233,7 +2233,7 @@ impl WebRtcPipeline {
 
     /// Handle a request to focus a specific window.
     ///
-    /// Sends a focus + fullscreen command to the Hyprland compositor as a
+    /// Sends a focus + maximize command to the Hyprland compositor as a
     /// Lua `eval` request. Uses `focuswindow` dispatch then
     /// maximizes the window so it fills the mobile viewport.
     /// `window_address` is pre-validated to hex-only by `phone_link_control`.
@@ -2256,7 +2256,7 @@ impl WebRtcPipeline {
         // Lua dispatchers are lazy and require hl.dispatch().
         let eval_cmd = format!(
             "hl.dispatch(hl.dsp.focus({{ window = \"address:{window_address}\" }})) \
-             hl.dispatch(hl.dsp.window.fullscreen())"
+             hl.dispatch(hl.dsp.window.fullscreen_state({{ internal = 1, client = 1, action = \"set\" }}))"
         );
         match Compositor::for_instance(&instance).and_then(|compositor| {
             compositor.command(&format!("eval {eval_cmd}"), COMPOSITOR_TIMEOUT)

@@ -108,10 +108,10 @@ impl ContentViewport {
         if !self.matches_canvas(&monitors) {
             return Err("content resize requires a matching single-output canvas".into());
         }
-        // Client fullscreen styling is retained, but internal maximization respects
-        // the work area. Future main windows inherit the same policy; floating
+        // Maximization respects the work area and keeps the app's toolbar.
+        // Future main windows inherit the same policy; floating
         // dialogs keep their own size (the session config centers them).
-        self.eval("hl.window_rule({ name = \"remote-app-surface\", match = { class = \".*\", float = false }, fullscreen_state = \"1 2\", border_size = 0, rounding = 0, decorate = false, no_anim = true, no_shadow = true })")?;
+        self.eval("hl.window_rule({ name = \"remote-app-surface\", match = { class = \".*\", float = false }, fullscreen_state = \"1 1\", border_size = 0, rounding = 0, decorate = false, no_anim = true, no_shadow = true })")?;
         self.apply(self.width, self.height)
     }
 
@@ -136,7 +136,7 @@ impl ContentViewport {
         let bottom = self.reserved_bottom_at(height, scale)?;
         let output = serde_json::to_string(&self.output).map_err(|e| e.to_string())?;
         let code = format!(
-            "local d = hl.dsp and hl.dsp.window or hl.window; local floats = {{}}; for _, w in ipairs(hl.get_windows()) do if w.floating then table.insert(floats, w) else hl.dispatch(d.fullscreen_state({{ internal = 1, client = 2, action = \"set\", window = \"address:\" .. w.address }})) end end; {RAISE_FLOATING} hl.monitor({{ output = {output}, mode = \"{}x{}@{}\", position = \"0x0\", scale = {scale}, reserved = {{ bottom = {bottom} }} }}); local lw, lh = {}, {}; {{CENTER_FLOATING}}",
+            "local d = hl.dsp and hl.dsp.window or hl.window; local floats = {{}}; for _, w in ipairs(hl.get_windows()) do if w.floating then table.insert(floats, w) else hl.dispatch(d.fullscreen_state({{ internal = 1, client = 1, action = \"set\", window = \"address:\" .. w.address }})) end end; {RAISE_FLOATING} hl.monitor({{ output = {output}, mode = \"{}x{}@{}\", position = \"0x0\", scale = {scale}, reserved = {{ bottom = {bottom} }} }}); local lw, lh = {}, {}; {{CENTER_FLOATING}}",
             self.width, self.height, self.fps,
             (f64::from(self.width) / scale).round(),
             (f64::from(self.height) / scale).round() - f64::from(bottom),
