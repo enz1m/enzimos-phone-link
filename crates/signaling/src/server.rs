@@ -1074,6 +1074,7 @@ impl ServerState {
                 "device_name": owner_name,
                 "uptime_secs": session.uptime_secs,
                 "streaming": self.webrtc_bridge.has_stream(&session.session_id).await,
+                "display": phone_link_session::wayland_display(&session.session_id),
             }));
         }
         list

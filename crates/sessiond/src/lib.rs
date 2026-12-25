@@ -686,6 +686,12 @@ pub fn cleanup_audio_sinks() {
     audio::remove_stale_sinks(&owned);
 }
 
+/// The Wayland display the session's app draws on.
+pub fn wayland_display(id: &str) -> Option<String> {
+    let name = fs::read_to_string(read_state(id).ok()?.runroot.join("wayland-display")).ok()?;
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+}
+
 /// The audio sink a session's app plays into, if one was created.
 pub fn audio_sink(id: &str) -> Option<String> {
     let state = read_state(id).ok()?;
