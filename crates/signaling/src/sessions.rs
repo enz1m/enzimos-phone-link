@@ -261,6 +261,15 @@ impl SessionManager {
         Ok((viewport.width, viewport.height))
     }
 
+    /// Whether this session shows the whole desktop rather than an app.
+    pub(crate) async fn mirrors_desktop(&self, id: &str) -> bool {
+        let session = self.desktop_sessions.lock().unwrap_or_else(|error| error.into_inner()).get(id).cloned();
+        match session {
+            Some(session) => matches!(*session.lock().await, DesktopSession::Mirror(_)),
+            None => false,
+        }
+    }
+
     pub(crate) async fn create_desktop_mirror(
         &self,
         id: String,

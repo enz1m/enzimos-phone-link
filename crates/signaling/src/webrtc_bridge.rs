@@ -387,6 +387,7 @@ impl WebRtcBridge {
                     generation,
                 })),
             );
+            crate::views::changed();
         }
 
         // Client recovery depends on the terminal reason; a normal exit must not replace it.
@@ -436,6 +437,7 @@ impl WebRtcBridge {
             if should_remove {
                 if let Some(SessionSlot::Running(mut process)) = sessions.remove(&session_id_owned)
                 {
+                    crate::views::changed();
                     let exit_status = match tokio::time::timeout(
                         std::time::Duration::from_secs(3),
                         process.child.wait(),
@@ -512,6 +514,7 @@ impl WebRtcBridge {
         match sessions.remove(session_id) {
             Some(SessionSlot::Running(mut process)) => {
                 drop(sessions);
+                crate::views::changed();
                 Self::stop_process(&mut process).await;
                 Ok(())
             }
@@ -612,6 +615,7 @@ impl WebRtcBridge {
             // Remove and kill the process to prevent corrupted IPC state.
             if let Some(SessionSlot::Running(mut dead_process)) = sessions.remove(session_id) {
                 drop(sessions);
+                crate::views::changed();
                 eprintln!(
                     "webrtc-bridge: IPC write failed for session {session_id}, killing process"
                 );

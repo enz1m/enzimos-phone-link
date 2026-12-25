@@ -231,9 +231,13 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
             }
         }
         ControlRequest::Watch => json!({"ok": false, "error": "watch keeps its own connection"}),
-        ControlRequest::Sessions => json!({"ok": true, "sessions": state.phone_sessions().await}),
+        ControlRequest::Sessions => json!({
+            "ok": true,
+            "sessions": state.phone_sessions().await,
+            "views": state.phone_views().await,
+        }),
         ControlRequest::SessionStop { session_id } => {
-            match state.stop_phone_session(&session_id).await {
+            match state.stop_phone_view(&session_id).await {
                 Ok(()) => json!({"ok": true}),
                 Err(error) => json!({"ok": false, "error": error}),
             }
