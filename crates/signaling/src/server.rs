@@ -1,5 +1,6 @@
 mod clipboard_relay;
 use crate::audit::{self, AuditEntry, AuditEvent};
+use crate::desktop_notify::{self, Notice};
 use crate::error::SignalingError;
 use crate::protocol::{self, ClientMessage, HostMessage};
 use crate::sessions::SessionManager;
@@ -2815,12 +2816,13 @@ async fn handle_client_message(
                 let name = state.device_name(device_id).await;
                 let battery = *battery;
                 tokio::spawn(async move {
-                    let _ = tokio::process::Command::new("notify-send")
-                        .args(["--app-name=enzimOS Remote", "--icon=battery-caution"])
-                        .arg(format!("{name} battery low"))
-                        .arg(format!("{battery}% remaining."))
-                        .status()
-                        .await;
+                    let _ = desktop_notify::show(Notice {
+                        icon: "battery-caution",
+                        title: &format!("{name} battery low"),
+                        body: &format!("{battery}% remaining."),
+                        ..Notice::default()
+                    })
+                    .await;
                 });
             }
             HostMessage::Ack { v: protocol::PROTOCOL_VERSION }

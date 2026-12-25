@@ -5,6 +5,7 @@
 //! desktop notification action or `phone-link-signaling approve`. Requests are
 //! bounded in number, time out, and are cancelled when the phone disconnects.
 
+use crate::desktop_notify::{self, Notice};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -51,7 +52,7 @@ pub struct Approvals {
 /// How the host asks a person for approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptMode {
-    /// Desktop notification with Pair/Decline actions (`notify-send --wait`).
+    /// Desktop notification with Pair/Decline actions.
     Notification,
     /// CLI only (`phone-link-signaling approve`).
     None,
@@ -203,24 +204,20 @@ impl Approvals {
                 &code[..3.min(code.len())],
                 &code[3.min(code.len())..]
             );
-            let child = tokio::process::Command::new("notify-send")
-                .arg("--app-name=enzimOS Remote")
-                .arg("--icon=phone")
-                .arg("--urgency=critical")
-                .arg(format!("--expire-time={}", PAIR_REQUEST_TIMEOUT.as_millis()))
-                .arg("--action=accept=Pair")
-                .arg("--action=decline=Decline")
-                .arg("--wait")
-                .arg(format!("Pair with {device_name}?"))
-                .arg(format!(
-                    "Make sure the phone shows the code {spaced}. Paired phones can open and control your apps."
-                ))
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .spawn();
-            let child = match child {
-                Ok(child) => child,
+            let title = format!("Pair with {device_name}?");
+            let body = format!(
+                "Code {spaced}. Pair only if the phone shows the same code: paired phones can open and control your apps."
+            );
+            let notice = Notice {
+                icon: "phone",
+                title: &title,
+                body: &body,
+                urgent: true,
+                stay: Some(PAIR_REQUEST_TIMEOUT),
+                actions: &[("accept", "Pair"), ("decline", "Decline")],
+            };
+            let mut shown = match desktop_notify::show(notice).await {
+                Ok(shown) => shown,
                 Err(error) => {
                     eprintln!(
                         "pairing: could not show desktop prompt ({error}); review the request in Settings > Phone Link"
@@ -232,22 +229,17 @@ impl Approvals {
                 "pairing: a phone is waiting for desktop approval"
             );
             tokio::select! {
-                output = child.wait_with_output() => {
-                    let Ok(output) = output else { return };
-                    let action = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    let decision = match action.as_str() {
-                        "accept" => Decision::Accept,
-                        "decline" => Decision::Decline,
+                action = shown.answer() => {
+                    let decision = match action.as_deref() {
+                        Some("accept") => Decision::Accept,
+                        Some("decline") => Decision::Decline,
                         _ => return,
                     };
                     if let Err(error) = approvals.resolve(&id.to_string(), decision).await {
                         eprintln!("pairing: notification action ignored: {error}");
                     }
                 }
-                _ = done.changed() => {
-                    // Request resolved elsewhere or cancelled: dropping the
-                    // child closes the notification process.
-                }
+                _ = done.changed() => shown.close().await,
             }
         });
     }

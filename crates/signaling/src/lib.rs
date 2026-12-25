@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod audit;
 pub mod control;
 pub mod desktop;
+pub mod desktop_notify;
 pub mod desktop_input;
 mod desktop_lease;
 mod desktop_mirror;

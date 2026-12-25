@@ -17,6 +17,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::desktop_notify::{self, Notice};
 use crate::protocol::FILE_CHUNK_SIZE;
 
 /// Largest single file either direction (well above phone videos).
@@ -331,28 +332,22 @@ fn received_description(path: &Path, device_name: &str) -> String {
 /// Shows a received file with Open and Show in Folder actions. Clicking the card reveals the file.
 pub fn notify_received(path: PathBuf, device_name: String) {
     tokio::spawn(async move {
-        let Ok(output) = tokio::process::Command::new("notify-send")
-            .arg("--app-name=Phone Link")
-            .arg("--icon=document-save")
-            .arg("--action=default=Show in Folder")
-            .arg("--action=open=Open")
-            .arg("--action=folder=Show in Folder")
-            .arg("--wait")
-            .arg("File received")
-            .arg(received_description(&path, &device_name))
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-        else {
+        let body = received_description(&path, &device_name);
+        let notice = Notice {
+            icon: "document-save",
+            title: "File received",
+            body: &body,
+            actions: &[("default", "Show in Folder"), ("open", "Open"), ("folder", "Show in Folder")],
+            ..Notice::default()
+        };
+        let Ok(mut shown) = desktop_notify::show(notice).await else {
             return;
         };
-        match String::from_utf8_lossy(&output.stdout).trim() {
-            "open" => {
+        match shown.answer().await.as_deref() {
+            Some("open") => {
                 let _ = tokio::process::Command::new("xdg-open").arg(&path).spawn();
             }
-            "default" | "folder" => show_in_folder(&path).await,
+            Some("default" | "folder") => show_in_folder(&path).await,
             _ => {}
         }
     });

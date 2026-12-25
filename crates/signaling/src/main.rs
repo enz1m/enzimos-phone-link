@@ -658,11 +658,13 @@ async fn ring(args: Vec<String>) -> ExitCode {
     };
     if ok { println!("{message}") } else { eprintln!("error: {message}") }
     if notify {
-        let _ = std::process::Command::new("notify-send")
-            .args(["--app-name=enzimOS Remote", "--icon=phone"])
-            .arg(if ok { "Find My Phone" } else { "Could not ring the phone" })
-            .arg(&message)
-            .status();
+        let _ = phone_link_signaling::desktop_notify::show(phone_link_signaling::desktop_notify::Notice {
+            icon: "phone",
+            title: if ok { "Find My Phone" } else { "Could not ring the phone" },
+            body: &message,
+            ..Default::default()
+        })
+        .await;
     }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
@@ -705,11 +707,13 @@ async fn send_files(args: Vec<String>) -> ExitCode {
     };
     if ok { println!("{message}") } else { eprintln!("error: {message}") }
     if notify {
-        let _ = std::process::Command::new("notify-send")
-            .args(["--app-name=enzimOS Remote", "--icon=phone"])
-            .arg(if ok { "Send to Phone" } else { "Could not send to phone" })
-            .arg(&message)
-            .status();
+        let _ = phone_link_signaling::desktop_notify::show(phone_link_signaling::desktop_notify::Notice {
+            icon: "phone",
+            title: if ok { "Send to Phone" } else { "Could not send to phone" },
+            body: &message,
+            ..Default::default()
+        })
+        .await;
     }
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
