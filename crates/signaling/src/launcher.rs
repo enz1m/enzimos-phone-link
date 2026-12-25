@@ -192,6 +192,18 @@ pub fn already_running(dbus_name: &str) -> bool {
         })
 }
 
+/// Whether an app that already runs keeps this launch from the phone. An
+/// enzimOS app without a window saves and makes way; others are not known to.
+pub async fn blocks_launch(dbus_name: &str) -> bool {
+    if !dbus_name.starts_with("dev.enzim.") {
+        return true;
+    }
+    match crate::shared_desktop::DesktopTarget::current().await {
+        Ok(Some(desktop)) => desktop.shows(dbus_name).await.unwrap_or(true),
+        Ok(None) | Err(_) => true,
+    }
+}
+
 /// Base64 PNG for an app icon, rendered at 128 px and cached by revision.
 pub fn icon_png(id: &str) -> Option<(String, String)> {
     let catalog = catalog();

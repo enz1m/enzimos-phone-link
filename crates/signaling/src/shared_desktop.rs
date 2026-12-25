@@ -98,6 +98,23 @@ impl DesktopTarget {
         Ok(output)
     }
 
+    /// Whether a window of this app is open on the desktop.
+    pub(crate) async fn shows(&self, app_id: &str) -> Result<bool, String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Client {
+            class: String,
+            initial_class: String,
+        }
+        self.check_process().await?;
+        let response = self
+            .ask_compositor(|compositor| compositor.query_json("clients", RPC_TIMEOUT))
+            .await
+            .map_err(|error| error.to_string())?;
+        let clients: Vec<Client> = serde_json::from_str(&response).map_err(|error| error.to_string())?;
+        Ok(clients.iter().any(|client| client.class == app_id || client.initial_class == app_id))
+    }
+
     async fn ask_compositor<F>(&self, request: F) -> Result<String, CompositorError>
     where
         F: FnOnce(&Compositor) -> Result<String, CompositorError> + Send + 'static,

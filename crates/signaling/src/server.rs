@@ -277,7 +277,14 @@ fn watch_private_app(state: &Arc<ServerState>, id: &str) {
         let reason = tokio::task::spawn_blocking(move || phone_link_session::app_exit_reason(&reason_id))
             .await
             .ok()
-            .flatten();
+            .flatten()
+            .map(|reason| {
+                if reason.contains("still busy in the background") {
+                    "It is still finishing something in the background. Try again in a moment.".into()
+                } else {
+                    reason
+                }
+            });
         eprintln!(
             "session {id}: app is gone ({}){}",
             if failed_start { "failed to start" } else { "exited" },
@@ -1036,6 +1043,15 @@ impl ServerState {
 
     pub fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
         self.events.subscribe()
+    }
+
+    /// Whether an app session of a phone runs this app.
+    async fn app_on_phone(&self, app_id: &str) -> bool {
+        self.session_apps
+            .lock()
+            .await
+            .iter()
+            .any(|(session, app)| app == app_id && self.sessions.negotiation_state(session).is_some())
     }
 
     /// App sessions phones opened here: (session, app id, owner name, uptime s, streaming).
@@ -2935,7 +2951,17 @@ async fn handle_client_message(
                     reason: "App launch requires the real session server, not demo mode".into(),
                 };
             }
-            if already_open && !plan.iced {
+            if already_open && state.app_on_phone(app_id).await {
+                return HostMessage::SessionError {
+                    v: *v,
+                    session_id: session_id.clone(),
+                    reason: format!("{} is already open on a phone. Continue there.", plan.name),
+                };
+            }
+            if already_open
+                && !plan.iced
+                && crate::launcher::blocks_launch(plan.dbus_name.as_deref().unwrap_or_default()).await
+            {
                 return HostMessage::SessionError {
                     v: *v,
                     session_id: session_id.clone(),
