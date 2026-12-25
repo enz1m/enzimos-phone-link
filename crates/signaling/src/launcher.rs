@@ -100,6 +100,15 @@ pub fn catalog() -> Catalog {
     catalog
 }
 
+/// Catalog ID to display name and reverse-DNS desktop ID. Blocking.
+pub fn identities() -> HashMap<String, (String, Option<String>)> {
+    catalog()
+        .launchables
+        .into_iter()
+        .map(|(id, app)| (id, (app.entry.name, app.dbus_name)))
+        .collect()
+}
+
 /// How to launch a catalog ID, or a user-facing error.
 pub fn launch_plan(id: &str) -> Result<LaunchPlan, String> {
     let catalog = catalog();

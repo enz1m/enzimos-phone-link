@@ -1043,26 +1043,24 @@ impl ServerState {
         let displays: Vec<String> = self.second_displays.lock().await.keys().cloned().collect();
         let apps = self.session_apps.lock().await.clone();
         let owners = self.session_owners.lock().await.clone();
-        let names: HashMap<String, String> = tokio::task::spawn_blocking(|| {
-            crate::launcher::catalog().apps.into_iter().map(|a| (a.id, a.name)).collect()
-        })
-        .await
-        .unwrap_or_default();
+        let known = tokio::task::spawn_blocking(crate::launcher::identities).await.unwrap_or_default();
         let mut list = Vec::new();
         for session in sessions.into_iter().filter(|s| !displays.contains(&s.session_id)) {
             let owner = owners.get(&session.session_id).cloned();
             // Launched sessions are named `<app id>-<suffix>`.
             let app_id = apps.get(&session.session_id).cloned().or_else(|| {
-                session.session_id.rsplit_once('-').map(|(id, _)| id.to_string()).filter(|id| names.contains_key(id))
+                session.session_id.rsplit_once('-').map(|(id, _)| id.to_string()).filter(|id| known.contains_key(id))
             });
             let owner_name = match &owner {
                 Some(id) => Some(self.device_name(id).await),
                 None => None,
             };
+            let app = app_id.as_ref().and_then(|id| known.get(id));
             list.push(serde_json::json!({
                 "session_id": session.session_id,
-                "app_name": app_id.as_ref().and_then(|id| names.get(id)),
+                "app_name": app.map(|(name, _)| name),
                 "app_id": app_id,
+                "desktop_id": app.and_then(|(_, desktop_id)| desktop_id.as_ref()),
                 "device_id": owner,
                 "device_name": owner_name,
                 "uptime_secs": session.uptime_secs,

@@ -56,7 +56,7 @@ this ends running remote app sessions, so ask first.
 
 ## Apps phones opened here
 
-- `{"cmd":"sessions"}` → `sessions:[{session_id,app_id,app_name,device_id,device_name,
+- `{"cmd":"sessions"}` → `sessions:[{session_id,app_id,desktop_id,app_name,device_id,device_name,
   uptime_secs,streaming}]` (extra monitors are not listed).
 - `{"cmd":"session_stop","session_id":"…"}` closes one through the same path
   the phone uses (stream, audio sink and ownership are cleaned up); the app
