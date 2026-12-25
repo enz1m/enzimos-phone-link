@@ -58,6 +58,10 @@ this ends running remote app sessions, so ask first.
 
 - `{"cmd":"sessions"}` → `sessions:[{session_id,app_id,app_name,device_id,device_name,
   uptime_secs,streaming}]` (extra monitors are not listed).
+  `views:[{id,kind,device_id,device_name,app_id?,app_name?}]` says what phones see
+  or control now: `kind` is `desktop`, `control` (keyboard and pointer only) or
+  `app`. `views_changed` is emitted when it changes, and `session_stop` also takes
+  a view's `id`.
 - `{"cmd":"session_stop","session_id":"…"}` closes one through the same path
   the phone uses (stream, audio sink and ownership are cleaned up) and emits
   `session_stopped`. If the app stays open, for example to ask about unsaved

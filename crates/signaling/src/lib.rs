@@ -32,6 +32,7 @@ pub mod shared_desktop;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod uplink;
+pub mod views;
 pub mod webrtc_bridge;
 
 mod session_access;

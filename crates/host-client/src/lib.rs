@@ -60,14 +60,15 @@ pub enum ControlRequest {
         #[serde(default)]
         permissions: Option<serde_json::Value>,
     },
-    /// App sessions phones opened on this computer.
+    /// App sessions phones opened on this computer (`sessions`), and what phones
+    /// see or control now (`views`).
     Sessions,
     /// End the phone's view of one and close its app. An app with unsaved work
-    /// stays open and the reply is an error to show.
+    /// stays open and the reply is an error to show. Takes the `id` of a view too.
     SessionStop { session_id: String },
     /// Keep the connection open and receive one JSON line per host event
     /// (`device_connected`, `device_disconnected`, `pairing_pending`,
-    /// `device_unpaired`, `device_updated`, `settings_changed`).
+    /// `device_unpaired`, `device_updated`, `settings_changed`, `views_changed`).
     Watch,
     /// Phones that share text messages, with a revision that increases when
     /// their conversations change.
@@ -127,7 +128,60 @@ pub async fn request(path: &Path, request: &ControlRequest) -> io::Result<Reply>
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Phone Link did not respond"))?
 }
 
+/// Events of a running host, from [`watch`].
+pub struct Watch(BufReader<UnixStream>);
+
+/// Follow the host's events until the connection ends.
+///
+/// # Errors
+/// Returns an I/O error for an unavailable or unsafe host.
+pub async fn watch(path: &Path) -> io::Result<Watch> {
+    let stream = tokio::time::timeout(Duration::from_secs(3), connect(path, &ControlRequest::Watch))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Phone Link did not respond"))??;
+    Ok(Watch(BufReader::new(stream)))
+}
+
+impl Watch {
+    /// The next event's name. The first is `watching`; `resync` means some were missed.
+    ///
+    /// # Errors
+    /// Returns an I/O error once the host is gone or sends something invalid.
+    pub async fn next(&mut self) -> io::Result<String> {
+        let mut line = String::new();
+        (&mut self.0).take(262145).read_line(&mut line).await?;
+        if !line.ends_with('\n') {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Phone Link stopped"));
+        }
+        let event: serde_json::Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        Ok(event["event"].as_str().unwrap_or_default().to_owned())
+    }
+}
+
 async fn exchange(path: &Path, request: &ControlRequest) -> io::Result<Reply> {
+    let stream = connect(path, request).await?;
+    let mut reply = String::new();
+    BufReader::new(stream.take(262145))
+        .read_line(&mut reply)
+        .await?;
+    if reply.len() > 262144 || !reply.ends_with('\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Incomplete or oversized phone reply",
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_str(&reply).map_err(io::Error::other)?;
+    if !value.get("ok").is_some_and(serde_json::Value::is_boolean) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid phone reply",
+        ));
+    }
+    Ok(Reply(value))
+}
+
+/// Check the endpoint's owner and mode, then send one request.
+async fn connect(path: &Path, request: &ControlRequest) -> io::Result<UnixStream> {
     let uid = rustix::process::geteuid().as_raw();
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "Phone socket needs a parent")
@@ -166,22 +220,5 @@ async fn exchange(path: &Path, request: &ControlRequest) -> io::Result<Reply> {
     }
     bytes.push(b'\n');
     stream.write_all(&bytes).await?;
-    let mut reply = String::new();
-    BufReader::new(stream.take(262145))
-        .read_line(&mut reply)
-        .await?;
-    if reply.len() > 262144 || !reply.ends_with('\n') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Incomplete or oversized phone reply",
-        ));
-    }
-    let value: serde_json::Value = serde_json::from_str(&reply).map_err(io::Error::other)?;
-    if !value.get("ok").is_some_and(serde_json::Value::is_boolean) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid phone reply",
-        ));
-    }
-    Ok(Reply(value))
+    Ok(stream)
 }

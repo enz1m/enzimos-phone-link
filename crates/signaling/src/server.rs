@@ -1038,6 +1038,44 @@ impl ServerState {
             .any(|(session, app)| app == app_id && self.sessions.negotiation_state(session).is_some())
     }
 
+    /// What phones see or control now. Each ID can be given to
+    /// [`stop_phone_view`](Self::stop_phone_view).
+    pub async fn phone_views(&self) -> Vec<serde_json::Value> {
+        use crate::views::Kind;
+        let displays: Vec<(String, String, bool)> = self
+            .second_displays
+            .lock()
+            .await
+            .iter()
+            .map(|(id, (owner, display))| (id.clone(), owner.clone(), display.portal().is_some()))
+            .collect();
+        let mut views = Vec::new();
+        let mut watching = Vec::new();
+        for (id, owner, approved) in &displays {
+            if *approved || self.webrtc_bridge.has_stream(id).await {
+                watching.push(owner.clone());
+                views.push(serde_json::json!({"id": id, "kind": Kind::Desktop, "device_id": owner, "device_name": self.device_name(owner).await}));
+            }
+        }
+        for phone in self.controls.open_phones().await {
+            if !watching.contains(&phone) {
+                views.push(serde_json::json!({"id": crate::views::control_id(&phone), "kind": Kind::Control, "device_id": phone, "device_name": self.device_name(&phone).await}));
+            }
+        }
+        for session in self.phone_sessions().await {
+            if session["streaming"] == true {
+                let id = session["session_id"].as_str().unwrap_or_default();
+                // An unknown app counts as the whole desktop, which gives more away.
+                let kind = if session["app_id"].is_null() || self.sessions.mirrors_desktop(id).await { Kind::Desktop } else { Kind::App };
+                views.push(serde_json::json!({
+                    "id": id, "kind": kind, "device_id": session["device_id"], "device_name": session["device_name"],
+                    "app_id": session["app_id"], "app_name": session["app_name"],
+                }));
+            }
+        }
+        views
+    }
+
     /// App sessions phones opened here: (session, app id, owner name, uptime s, streaming).
     pub async fn phone_sessions(&self) -> Vec<serde_json::Value> {
         let sessions = self.sessions.list().await;
@@ -1073,6 +1111,19 @@ impl ServerState {
         list
     }
 
+    /// End a view of [`phone_views`](Self::phone_views) from this computer.
+    pub async fn stop_phone_view(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        if let Some(phone) = crate::views::controlled_by(id) {
+            return if self.controls.stop(phone).await { Ok(()) } else { Err("the phone no longer controls this computer".into()) };
+        }
+        let display = self.second_displays.lock().await.get(id).map(|(owner, display)| (owner.clone(), display.portal().cloned()));
+        if let Some((owner, Some(portal))) = display {
+            self.view_ended(&owner, id, &portal).await;
+            return Ok(());
+        }
+        self.stop_phone_session(id).await
+    }
+
     /// Close a phone's app session from this computer. An app that stays open keeps
     /// running, but the phone no longer sees or controls it.
     pub async fn stop_phone_session(self: &Arc<Self>, session_id: &str) -> Result<(), String> {
@@ -1090,6 +1141,12 @@ impl ServerState {
         match handle_client_message(self, &owner, &message).await {
             HostMessage::SessionStopped { .. } => {
                 self.emit_event(serde_json::json!({"event": "session_stopped", "session_id": session_id}));
+                self.send_to_device(&owner, HostMessage::SessionEvent {
+                    v: protocol::PROTOCOL_VERSION,
+                    session_id: session_id.to_string(),
+                    event: protocol::SessionEventKind::AppExited,
+                    detail: None,
+                }).await;
                 Ok(())
             }
             HostMessage::SessionError { reason, .. } if reason.starts_with(crate::sessions::APP_STILL_OPEN) => {
@@ -1226,6 +1283,15 @@ pub async fn run(state: Arc<ServerState>) -> Result<(), SignalingError> {
         env!("CARGO_PKG_VERSION"),
         state.config.bind_addr
     );
+
+    let views = Arc::downgrade(&state);
+    tokio::spawn(async move {
+        loop {
+            crate::views::next_change().await;
+            let Some(state) = views.upgrade() else { return };
+            state.emit_event(serde_json::json!({"event": "views_changed"}));
+        }
+    });
 
     let gc_secs = if state.config.gc_interval_secs > 0 {
         state.config.gc_interval_secs

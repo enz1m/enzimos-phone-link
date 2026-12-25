@@ -371,6 +371,7 @@ impl Controls {
             Ok(desktop) => {
                 let desktop = Arc::new(desktop);
                 phones.insert(device_id.into(), Control::Open { desktop: Arc::clone(&desktop), used: Instant::now() });
+                crate::views::changed();
                 let controls = Arc::downgrade(self);
                 let phone = device_id.to_owned();
                 tokio::spawn(async move {
@@ -405,9 +406,26 @@ impl Controls {
         }
     }
 
+    /// Phones that may use the keyboard and pointer now.
+    pub async fn open_phones(&self) -> Vec<String> {
+        let phones = self.phones.lock().await;
+        phones.iter().filter(|(_, control)| matches!(control, Control::Open { .. })).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// End a phone's control from the computer, until its person asks again.
+    pub async fn stop(&self, device_id: &str) -> bool {
+        let open = match self.phones.lock().await.get(device_id) {
+            Some(Control::Open { desktop, .. }) => Arc::clone(desktop),
+            _ => return false,
+        };
+        self.ended(device_id, &open).await;
+        true
+    }
+
     /// Use an approved screen's keyboard and pointer for the phone's other input too.
     pub async fn adopt(&self, device_id: &str, desktop: Arc<PortalDesktop>) {
         let previous = self.phones.lock().await.insert(device_id.into(), Control::Open { desktop, used: Instant::now() });
+        crate::views::changed();
         end(previous).await;
     }
 
@@ -448,6 +466,7 @@ impl Controls {
 
 async fn end(control: Option<Control>) {
     if let Some(Control::Open { desktop, .. }) = control {
+        crate::views::changed();
         desktop.close().await;
     }
 }
