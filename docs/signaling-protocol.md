@@ -209,7 +209,10 @@ Resize a session viewport (requires ownership).
 ```
 
 ### session_stop
-Stop a session (requires ownership).
+Stop a session (requires ownership). The app is asked to close its windows and
+gets a few seconds to save. If one stays open, the app keeps running and the
+reply is `session_error` with a reason starting `app still open:`. With
+`"force":true` the app is ended without asking.
 ```json
 {"type":"session_stop","v":1,"session_id":"notes"}
 ```

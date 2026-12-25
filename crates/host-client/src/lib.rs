@@ -62,7 +62,8 @@ pub enum ControlRequest {
     },
     /// App sessions phones opened on this computer.
     Sessions,
-    /// Close one (its app quits; unsaved work in it is lost).
+    /// End the phone's view of one and close its app. An app with unsaved work
+    /// stays open and the reply is an error to show.
     SessionStop { session_id: String },
     /// Keep the connection open and receive one JSON line per host event
     /// (`device_connected`, `device_disconnected`, `pairing_pending`,
@@ -113,13 +114,15 @@ pub fn socket_path() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-/// Exchange one JSON request with an owner-only same-user socket within three seconds.
+/// Exchange one JSON request with an owner-only same-user socket within three
+/// seconds, or 15 when it closes an app, which may first save its work.
 ///
 /// # Errors
 /// Returns an I/O error for unavailable, unsafe, oversized or invalid host replies.
 /// Remote refusals remain in the reply's `ok` and `error` fields.
 pub async fn request(path: &Path, request: &ControlRequest) -> io::Result<Reply> {
-    tokio::time::timeout(Duration::from_secs(3), exchange(path, request))
+    let seconds = if matches!(request, ControlRequest::SessionStop { .. }) { 15 } else { 3 };
+    tokio::time::timeout(Duration::from_secs(seconds), exchange(path, request))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Phone Link did not respond"))?
 }

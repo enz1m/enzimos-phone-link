@@ -59,8 +59,10 @@ this ends running remote app sessions, so ask first.
 - `{"cmd":"sessions"}` → `sessions:[{session_id,app_id,desktop_id,app_name,device_id,device_name,
   uptime_secs,streaming}]` (extra monitors are not listed).
 - `{"cmd":"session_stop","session_id":"…"}` closes one through the same path
-  the phone uses (stream, audio sink and ownership are cleaned up); the app
-  quits, so warn about unsaved work. Emits `session_stopped`.
+  the phone uses (stream, audio sink and ownership are cleaned up) and emits
+  `session_stopped`. If the app stays open, for example to ask about unsaved
+  work, it keeps running, the phone's picture and input end, and the reply is
+  an error to show.
 
 ## Adding a phone
 
