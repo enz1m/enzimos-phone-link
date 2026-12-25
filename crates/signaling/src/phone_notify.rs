@@ -19,20 +19,6 @@ use crate::protocol::{self, HostMessage, NotificationAction};
 const DEST: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const REPLY_PREFIX: &str = "reply:";
-/// Local action on text-message notifications: open the Messages window.
-const OPEN_MESSAGES: &str = "enzremote-open-messages";
-
-/// The desktop Messages app next to this binary, if installed.
-fn messages_app() -> Option<std::path::PathBuf> {
-    let path = std::env::current_exe().ok()?.with_file_name("enzremote-messages");
-    path.is_file().then_some(path)
-}
-
-/// Notifications from the phone's SMS app (by its display name).
-fn is_sms_app(app_name: &str) -> bool {
-    let name = app_name.to_ascii_lowercase();
-    ["messages", "messaging", "message", "sms", "textra", "signal"].iter().any(|n| name == *n || name.ends_with(&format!(" {n}")))
-}
 /// `NotificationClosed` reason: dismissed by the user.
 const CLOSED_BY_USER: u32 = 2;
 
@@ -145,12 +131,6 @@ impl PhoneNotifications {
                 actions.extend([action.id.clone(), label]);
             }
         }
-        if is_sms_app(n.app_name)
-            && messages_app().is_some()
-            && crate::host_settings::allowed(device_id, crate::host_settings::Feature::Sms)
-        {
-            actions.extend([OPEN_MESSAGES.to_string(), "Open in Messages".to_string()]);
-        }
         let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
         // Match the Shell's 80-character attribution limit.
         let device = display_text(n.device_name, 31, false);
@@ -227,13 +207,6 @@ impl PhoneNotifications {
         else {
             return;
         };
-        if action == OPEN_MESSAGES {
-            if let Some(app) = messages_app() {
-                // The sender: a contact name or number, matched by the app.
-                let _ = std::process::Command::new(app).args(["--to", &title]).spawn();
-            }
-            return;
-        }
         if let Some(action_id) = action.strip_prefix(REPLY_PREFIX) {
             let to_phone = self.to_phone.clone();
             let action_id = action_id.to_string();

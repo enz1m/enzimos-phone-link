@@ -32,8 +32,6 @@ pub struct Settings {
     /// Phones may show their screen or camera here.
     pub app_streaming: bool,
     pub phone_video: bool,
-    /// Desktop apps may read and send a phone's text messages.
-    pub sms: bool,
     /// Ceiling for stream bitrate in kbps; 0 lets the host decide.
     pub video_max_kbps: u32,
     pub video_max_fps: u32,
@@ -54,7 +52,6 @@ impl Default for Settings {
             remote_control: true,
             app_streaming: true,
             phone_video: true,
-            sms: true,
             video_max_kbps: 0,
             video_max_fps: 60,
             video_codec: "auto".into(),
@@ -88,7 +85,6 @@ const FIELDS: &[Field] = &[
     Field { key: "remote_control", title: "Allow remote control", description: "Phones can move the pointer, type and use this computer as a second screen.", group: "phones", kind: "bool", choices: &[], range: None, restart: false, env: None },
     Field { key: "app_streaming", title: "App and desktop streaming", description: "Allow phones to open and control apps and view the desktop. Apps retain this account's file access.", group: "streaming", kind: "bool", choices: &[], range: None, restart: false, env: None },
     Field { key: "phone_video", title: "Phone screen and camera", description: "Phones can mirror their screen here or be used as a webcam.", group: "phones", kind: "bool", choices: &[], range: None, restart: false, env: None },
-    Field { key: "sms", title: "Text messages", description: "The Phone Messages app can read and send texts of phones that allow it.", group: "phones", kind: "bool", choices: &[], range: None, restart: false, env: None },
     Field { key: "video_max_kbps", title: "Maximum stream bitrate", description: "Kilobits per second; 0 adapts to the network.", group: "streaming", kind: "int", choices: &[], range: Some((0, 100_000)), restart: false, env: Some("ENZREMOTE_VIDEO_BITRATE") },
     Field { key: "video_max_fps", title: "Maximum frame rate", description: "Applies to streams started after the change.", group: "streaming", kind: "choice", choices: &[("30", "30"), ("60", "60"), ("90", "90"), ("120", "120")], range: None, restart: false, env: Some("ENZREMOTE_VIDEO_FPS") },
     Field { key: "video_codec", title: "Video codec", description: "H.265 needs about 40% less bandwidth where both sides support it.", group: "streaming", kind: "choice", choices: &[("auto", "Automatic"), ("h264", "H.264"), ("h265", "H.265 (HEVC)")], range: None, restart: false, env: Some("ENZREMOTE_VIDEO_CODEC") },
@@ -213,12 +209,11 @@ pub struct Permissions {
     pub remote_control: bool,
     pub app_streaming: bool,
     pub phone_video: bool,
-    pub sms: bool,
 }
 
 impl Default for Permissions {
     fn default() -> Self {
-        Self { files: true, clipboard: true, notifications: true, remote_control: true, app_streaming: true, phone_video: true, sms: true }
+        Self { files: true, clipboard: true, notifications: true, remote_control: true, app_streaming: true, phone_video: true }
     }
 }
 
@@ -239,7 +234,6 @@ pub enum Feature {
     RemoteControl,
     PhoneVideo,
     AppStreaming,
-    Sms,
 }
 
 fn devices_path() -> Option<PathBuf> {
@@ -272,7 +266,6 @@ pub fn allowed(device_id: &str, feature: Feature) -> bool {
         Feature::RemoteControl => settings.remote_control && permissions.remote_control,
         Feature::PhoneVideo => settings.phone_video && permissions.phone_video,
         Feature::AppStreaming => settings.app_streaming && permissions.app_streaming,
-        Feature::Sms => settings.sms && permissions.sms,
     }
 }
 

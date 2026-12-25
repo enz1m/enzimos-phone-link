@@ -242,21 +242,6 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
                 Err(error) => json!({"ok": false, "error": error}),
             }
         }
-        ControlRequest::SmsDevices => {
-            let devices: Vec<_> = state
-                .sms_devices()
-                .await
-                .into_iter()
-                .map(|(id, name, revision)| json!({"device_id": id, "name": name, "revision": revision}))
-                .collect();
-            json!({"ok": true, "devices": devices})
-        }
-        ControlRequest::Sms { device_id, request } => {
-            match state.sms_request(device_id, request).await {
-                Ok((device, result)) => json!({"ok": true, "device_id": device, "result": result}),
-                Err(error) => json!({"ok": false, "error": error}),
-            }
-        }
         ControlRequest::Unpair { device_id } => {
             match state.unpair_device(&device_id).await {
                 Ok(true) => json!({"ok": true}),

@@ -25,7 +25,6 @@ pub mod portal_desktop;
 pub mod protocol;
 pub mod host_settings;
 pub mod second_display;
-pub mod sms;
 pub mod server;
 pub mod sessions;
 pub mod share;

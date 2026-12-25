@@ -70,16 +70,6 @@ pub enum ControlRequest {
     /// (`device_connected`, `device_disconnected`, `pairing_pending`,
     /// `device_unpaired`, `device_updated`, `settings_changed`, `views_changed`).
     Watch,
-    /// Phones that share text messages, with a revision that increases when
-    /// their conversations change.
-    SmsDevices,
-    /// Text-message request for a phone: `{"op":"conversations"}`,
-    /// `{"op":"thread","thread_id"}`, `{"op":"send","address","text"}`.
-    Sms {
-        #[serde(default)]
-        device_id: Option<String>,
-        request: serde_json::Value,
-    },
     /// Offer files to a connected phone (absolute paths).
     SendFiles {
         #[serde(default)]

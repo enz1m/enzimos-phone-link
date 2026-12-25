@@ -583,31 +583,6 @@ congestion feedback, and without it the sender stays at its start rate.
 Android mirrors through a private auto-mirror display, which other apps
 (such as SecondScreen) do not mistake for a connected monitor.
 
-## Text messages (SMS)
-
-Opt-in on the phone ("Text messages on computers"; SMS permission, contacts
-optional). The phone reports `{"type":"sms_status","v":1,"enabled":true}` on
-connect and when the setting changes, and `{"…","changed":true}` (debounced)
-when its SMS store changes. The host asks with
-`{"type":"sms_request","v":1,"request_id":"sms-…","request":{…}}` and the
-phone answers `{"type":"sms_result","v":1,"request_id":…,"result":{"ok":true,…}}`
-(acknowledged with `ack`; only the phone that was asked may answer, 20 s
-timeout). Requests:
-
-- `{"op":"conversations","limit":50}` → `conversations`: `thread_id`,
-  `address`, `name` (contacts permission), `snippet`, `date` (ms), `sent`, `unread`.
-- `{"op":"thread","thread_id":…,"limit":80}` → `messages` oldest first:
-  `id`, `address`, `body`, `date`, `sent`, `status` (`done|sending|failed|draft`).
-  Results stay below ~90 KB to fit the 128 KiB message limit.
-- `{"op":"send","address","text"}` → `{"ok":true}`; Android records the
-  text in Sent itself. MMS is not included.
-
-Desktop apps use the control socket: `{"cmd":"sms_devices"}` lists sharing
-phones with a `revision` that increases on each change report (poll it
-cheaply), and `{"cmd":"sms","device_id"?,"request":{…}}` forwards one request.
-`enzremote-messages` (GTK/libadwaita, "Phone Messages") is the desktop UI;
-`enzremote-messages --to NUMBER` or an `sms:` link opens a conversation.
-
 ## Rate Limiting
 
 The server enforces a per-connection message rate limit (default: 60 msg/s).

@@ -597,7 +597,6 @@ pub struct ServerState {
     second_displays: tokio::sync::Mutex<HashMap<String, (String, Arc<crate::second_display::VirtualDisplay>)>>,
     /// Phone screens / cameras streaming to this computer.
     uplinks: crate::uplink::Uplinks,
-    sms: crate::sms::Sms,
     /// Host events for settings UIs (`watch` on the control socket).
     events: tokio::sync::broadcast::Sender<serde_json::Value>,
     /// Host-initiated messages for phones from background helpers.
@@ -716,7 +715,6 @@ impl ServerState {
             asking_views: std::sync::Mutex::new(HashMap::new()),
             second_displays: tokio::sync::Mutex::new(HashMap::new()),
             uplinks: crate::uplink::Uplinks::default(),
-            sms: crate::sms::Sms::default(),
             events: tokio::sync::broadcast::channel(64).0,
             to_phone: std::sync::OnceLock::new(),
             input_devices: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -927,50 +925,6 @@ impl ServerState {
             return Err("no phone is connected; it rings only while enzimOS Remote is running".into());
         }
         Ok(rung)
-    }
-
-    /// Phones sharing texts that this computer allows to.
-    fn sms_sharing(&self) -> Vec<(String, u64)> {
-        self.sms
-            .devices()
-            .into_iter()
-            .filter(|(id, _)| crate::host_settings::allowed(id, crate::host_settings::Feature::Sms))
-            .collect()
-    }
-
-    /// Phones sharing text messages: (device ID, name, revision).
-    pub async fn sms_devices(&self) -> Vec<(String, String, u64)> {
-        let mut list = Vec::new();
-        for (id, revision) in self.sms_sharing() {
-            list.push((id.clone(), self.device_name(&id).await, revision));
-        }
-        list
-    }
-
-    /// Forward a text-message request to a phone (the only sharing phone
-    /// when `device_id` is empty) and return its answer.
-    pub async fn sms_request(
-        &self,
-        device_id: Option<String>,
-        request: serde_json::Value,
-    ) -> Result<(String, serde_json::Value), String> {
-        let device_id = match device_id {
-            Some(id) => id,
-            None => {
-                let devices = self.sms_sharing();
-                match devices.as_slice() {
-                    [(id, _)] => id.clone(),
-                    [] => return Err("no connected phone shares text messages".into()),
-                    _ => return Err("several phones share text messages; choose one with device_id".into()),
-                }
-            }
-        };
-        if !crate::host_settings::allowed(&device_id, crate::host_settings::Feature::Sms) {
-            return Err("text messages are turned off for that phone on this computer".into());
-        }
-        let to_phone = self.to_phone.get().ok_or("phone features are not running")?;
-        let result = self.sms.request(&device_id, request, to_phone).await?;
-        Ok((device_id, result))
     }
 
     /// Revoke a device's credential and disconnect it.
@@ -1916,7 +1870,6 @@ where
         state.emit_event(serde_json::json!({"event": "device_disconnected", "device_id": device_id}));
         state.transfers.drop_device(&device_id);
         state.uplinks.drop_device(&device_id).await;
-        state.sms.drop_device(&device_id);
         state.phone_status.lock().unwrap_or_else(|e| e.into_inner()).remove(&device_id);
         let displays: Vec<(String, Arc<crate::second_display::VirtualDisplay>)> = {
             let mut displays = state.second_displays.lock().await;
@@ -2896,14 +2849,7 @@ async fn handle_client_message(
             state.uplinks.stop(device_id, uplink_id).await;
             HostMessage::UplinkStopped { v: protocol::PROTOCOL_VERSION, uplink_id: uplink_id.clone() }
         }
-        ClientMessage::SmsStatus { enabled, changed, .. } => {
-            state.sms.status(device_id, *enabled, *changed);
-            HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
-        }
-        ClientMessage::SmsResult { request_id, result, .. } => {
-            state.sms.resolve(device_id, request_id, result.clone());
-            HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
-        }
+        ClientMessage::SmsStatus { .. } => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
         ClientMessage::PhoneStatus { battery, charging, .. } => {
             let alert = {
                 let mut status = state.phone_status.lock().unwrap_or_else(|e| e.into_inner());

@@ -20,7 +20,7 @@ uses this API for device names, permissions, approvals, and the pairing QR code.
 {"ok":true,
  "settings":{"host_name":"","discoverable":true,"approval":"notification","clipboard":true,
              "phone_notifications":true,"receive_files":true,"downloads_dir":"",
-             "remote_control":true,"phone_video":true,"sms":true,
+             "remote_control":true,"phone_video":true,
              "video_max_kbps":0,"video_max_fps":60,"video_codec":"auto"},
  "schema":[{"key":"host_name","title":"Computer name","description":"…","group":"general",
             "kind":"string","restart":true,"locked":false}, …]}
@@ -47,7 +47,7 @@ this ends running remote app sessions, so ask first.
   the alias set here, else the phone's own `device_name`.
 - `{"cmd":"device_update","device_id":"…","name":"Work phone",
   "permissions":{"files":true,"clipboard":true,"notifications":true,
-  "remote_control":false,"phone_video":true,"sms":false}}` — both optional;
+  "remote_control":false,"phone_video":true}}` — both optional;
   permissions merge. An empty name restores the phone's own. Saved in
   `<data dir>/devices.json`; applies at once. A feature works only when the
   host setting and the device permission both allow it.
@@ -89,5 +89,4 @@ per event: `device_connected`, `device_disconnected`, `device_unpaired`,
 ## Other commands
 
 `status` (host ID, name, port, TLS fingerprint, addresses), `ring`
-(`device_id?`, `stop?`), `send_files` (`device_id?`, `paths`),
-`sms_devices`, `sms` (see `signaling-protocol.md`).
+(`device_id?`, `stop?`), `send_files` (`device_id?`, `paths`).

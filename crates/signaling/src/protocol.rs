@@ -254,16 +254,13 @@ pub enum ClientMessage {
     UplinkStart { v: u32, uplink_id: String, kind: String, sdp: String },
     UplinkIce { v: u32, uplink_id: String, candidate: String, sdp_m_line_index: u32 },
     UplinkStop { v: u32, uplink_id: String },
-    /// The phone shares its text messages (`ack`); `changed` reports that
-    /// conversations changed since the computer last asked.
+    /// Sent by app versions that could share text messages; acknowledged only.
     SmsStatus {
         v: u32,
         enabled: bool,
         #[serde(default)]
         changed: bool,
     },
-    /// The phone's answer to `sms_request` (`ack`): `{"ok":true,…}` or `{"ok":false,"error"}`.
-    SmsResult { v: u32, request_id: String, result: serde_json::Value },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -455,9 +452,6 @@ pub enum HostMessage {
     UplinkInput { v: u32, uplink_id: String, event: serde_json::Value },
     /// The computer closed the mirror window or the receiver ended.
     UplinkStopped { v: u32, uplink_id: String },
-    /// Ask the phone for conversations, a thread, or to send a text
-    /// (answered by the phone with `sms_result`).
-    SmsRequest { v: u32, request_id: String, request: serde_json::Value },
     /// Session created successfully.
     SessionCreated {
         v: u32,
@@ -1041,10 +1035,6 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
             validate_transfer_id(uplink_id)?;
         }
         ClientMessage::SmsStatus { v, .. } => validate_version(*v)?,
-        ClientMessage::SmsResult { v, request_id, .. } => {
-            validate_version(*v)?;
-            validate_transfer_id(request_id)?;
-        }
         ClientMessage::PhoneStatus { v, battery, .. } => {
             validate_version(*v)?;
             if *battery > 100 {
@@ -1106,8 +1096,7 @@ fn validate_host_message(message: &HostMessage) -> Result<(), String> {
         | HostMessage::UplinkAnswer { v, .. }
         | HostMessage::UplinkIce { v, .. }
         | HostMessage::UplinkInput { v, .. }
-        | HostMessage::UplinkStopped { v, .. }
-        | HostMessage::SmsRequest { v, .. } => {
+        | HostMessage::UplinkStopped { v, .. } => {
             validate_version(*v)?;
         }
         HostMessage::HelloReject { v, reason, .. } => {
