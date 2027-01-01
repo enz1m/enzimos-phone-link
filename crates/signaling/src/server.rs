@@ -1765,6 +1765,7 @@ where
                                 let ack = HostMessage::HelloAck {
                                     v: protocol::PROTOCOL_VERSION,
                                     capabilities: protocol::Capabilities {
+                                        notification_replay: true,
                                         input: protocol::KNOWN_INPUT_TYPES
                                             .iter()
                                             .map(|s| (*s).into())
@@ -2785,11 +2786,12 @@ async fn handle_client_message(
             }
             HostMessage::ClipboardAck { v: protocol::PROTOCOL_VERSION }
         }
-        ClientMessage::PhoneNotification { key, app_name, title, text, icon, actions, .. } => {
+        ClientMessage::PhoneNotification { key, app_name, title, text, icon, actions, quiet, .. } => {
             if let Some(notifications) = state.notifications.get() {
                 let device_name = state.device_name(device_id).await;
                 let shown = notifications
                     .show(device_id, crate::phone_notify::Incoming {
+                        quiet: *quiet,
                         device_name: &device_name, key, app_name, title, text, icon: icon.as_deref(), actions,
                     })
                     .await;

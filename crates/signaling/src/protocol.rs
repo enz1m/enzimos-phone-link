@@ -217,6 +217,8 @@ pub enum ClientMessage {
         icon: Option<String>,
         #[serde(default)]
         actions: Vec<NotificationAction>,
+        #[serde(default)]
+        quiet: bool,
     },
     /// A phone notification went away (`ack`).
     PhoneNotificationRemoved { v: u32, key: String },
@@ -314,6 +316,8 @@ pub enum SessionEventKind {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
+    #[serde(default)]
+    pub notification_replay: bool,
     /// Supported input types.
     #[serde(default)]
     pub input: Vec<String>,
@@ -955,7 +959,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
             }
         }
         ClientMessage::ClipboardSync { v, .. } => validate_version(*v)?,
-        ClientMessage::PhoneNotification { v, key, app, app_name, title, text, icon, actions } => {
+        ClientMessage::PhoneNotification { v, key, app, app_name, title, text, icon, actions, .. } => {
             validate_version(*v)?;
             let short = |s: &str, max: usize| s.len() <= max;
             if key.is_empty() || !short(key, 512) || !short(app, 255) || !short(app_name, 255)

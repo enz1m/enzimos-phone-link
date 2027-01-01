@@ -40,6 +40,7 @@ pub struct PhoneNotifications {
 
 /// A notification to show.
 pub struct Incoming<'a> {
+    pub quiet: bool,
     pub device_name: &'a str,
     pub key: &'a str,
     pub app_name: &'a str,
@@ -135,6 +136,10 @@ impl PhoneNotifications {
         // Match the Shell's 80-character attribution limit.
         let device = display_text(n.device_name, 31, false);
         let app = display_text(n.app_name, 46, false);
+        if n.quiet {
+            hints.insert("suppress-sound", Value::from(true));
+            hints.insert("x-enzimos-no-banner", Value::from(true));
+        }
         hints.insert("category", Value::from("im.received"));
         hints.insert("x-kde-origin-name", Value::from(device.clone()));
         if let Some(image) = n.icon.and_then(image_data) {
