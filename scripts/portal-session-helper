@@ -142,7 +142,9 @@ def run(control):
     env["XDG_CURRENT_DESKTOP"] = "Hyprland"
     env["PATH"] = str(root) + os.pathsep + env["PATH"]
     prefix = Path(env.get("ENZREMOTE_COMPOSITOR_BUILD_DIR", "/usr/lib/enzimos-desktop/compositor"))
-    env["LD_LIBRARY_PATH"] = str(prefix / "prefix/lib") + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = str(prefix / "prefix/lib")
+    if os.environ.get("LD_LIBRARY_PATH") and not env.get("ENZREMOTE_DESKTOP_INPUT_SOCKET"):
+        env["LD_LIBRARY_PATH"] += os.pathsep + os.environ["LD_LIBRARY_PATH"]
     children = []
     session = None
     DBusGMainLoop(set_as_default=True)

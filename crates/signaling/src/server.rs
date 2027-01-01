@@ -24,7 +24,7 @@ async fn launch_desktop_app(
     state: &Arc<ServerState>,
     device_id: &str,
     session_id: &str,
-    app_id: &str,
+    window_id: String,
     target: crate::shared_desktop::DesktopTarget,
     viewport: phone_link_session::Viewport,
 ) -> HostMessage {
@@ -49,7 +49,7 @@ async fn launch_desktop_app(
                 session_id.into(),
                 device_id,
                 target,
-                app_id.into(),
+                window_id,
                 viewport,
             )
             .await;
@@ -77,6 +77,7 @@ async fn launch_desktop_app(
             state.emit_event(serde_json::json!({"event": "session_started", "session_id": session_id}));
             watch_desktop_control(state, session_id).await;
             HostMessage::SessionCreated {
+                borrowed: state.sessions.is_desktop(session_id),
                 v: protocol::PROTOCOL_VERSION,
                 session_id: session_id.into(),
                 width,
@@ -103,6 +104,9 @@ async fn attach_desktop(
     let result = async {
         if state.config.demo_mode {
             return Err("Desktop control requires a real desktop host".to_owned());
+        }
+        if !crate::shared_desktop::mirror_supported() {
+            return Err("Choose a screen on your computer to share the desktop.".into());
         }
         let target = crate::shared_desktop::DesktopTarget::from_environment()
             .await?
@@ -134,6 +138,7 @@ async fn attach_desktop(
         Ok(viewport) => {
             watch_desktop_control(state, session_id).await;
             HostMessage::SessionCreated {
+                borrowed: state.sessions.is_desktop(session_id),
                 v: protocol::PROTOCOL_VERSION,
                 session_id: session_id.into(),
                 width: viewport.width,
@@ -1017,11 +1022,20 @@ impl ServerState {
 
     /// Whether an app session of a phone runs this app.
     async fn app_on_phone(&self, app_id: &str) -> bool {
-        self.session_apps
-            .lock()
-            .await
-            .iter()
-            .any(|(session, app)| app == app_id && self.sessions.negotiation_state(session).is_some())
+        let sessions: Vec<_> = self.session_apps.lock().await.iter()
+            .filter(|(_, app)| app.as_str() == app_id)
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in sessions {
+            if let Some(desktop) = self.sessions.desktop_session(&session) {
+                if desktop.lock().await.is_active().await {
+                    return true;
+                }
+            } else if self.sessions.negotiation_state(&session).is_some() {
+                return true;
+            }
+        }
+        false
     }
 
     /// What phones see or control now. Each ID can be given to
@@ -1765,6 +1779,7 @@ where
                                 let ack = HostMessage::HelloAck {
                                     v: protocol::PROTOCOL_VERSION,
                                     capabilities: protocol::Capabilities {
+                                        window_lending: true,
                                         notification_replay: true,
                                         notification_receipts: state.notifications.get().is_some(),
                                         clipboard_result: true,
@@ -2664,6 +2679,7 @@ async fn present_display(
                 });
             }
             HostMessage::SessionCreated {
+                borrowed: state.sessions.is_desktop(session_id),
                 v: protocol::PROTOCOL_VERSION,
                 session_id: session_id.to_owned(),
                 width,
@@ -2718,7 +2734,15 @@ async fn handle_client_message(
             _ => HostMessage::Error { v: protocol::PROTOCOL_VERSION, reason: "this is turned off in the computer's settings".into() },
         };
     }
+    const UPDATE_PHONE: &str = "Update enzimOS Remote on your phone to use an app that’s open on your computer.";
     match message {
+        ClientMessage::StreamStart { session_id, window_lending: false, .. }
+        | ClientMessage::SessionResume { session_id, window_lending: false, .. }
+            if state.sessions.is_desktop(session_id) => HostMessage::SessionError {
+                v: protocol::PROTOCOL_VERSION,
+                session_id: session_id.clone(),
+                reason: UPDATE_PHONE.into(),
+            },
         ClientMessage::FileOffer { transfer_id, name, size, .. } => {
             let dir = crate::share::downloads_dir();
             match state.transfers.offer(device_id, transfer_id, name, *size, &dir) {
@@ -3037,6 +3061,7 @@ async fn handle_client_message(
         }
         ClientMessage::AppLaunch {
             v,
+            window_lending,
             session_id,
             app_id,
             width,
@@ -3080,34 +3105,20 @@ async fn handle_client_message(
                     reason: format!("{} is already open on a phone. Continue there.", plan.name),
                 };
             }
-            if already_open
-                && !plan.iced
-                && crate::launcher::blocks_launch(plan.dbus_name.as_deref().unwrap_or_default()).await
-            {
-                return HostMessage::SessionError {
-                    v: *v,
-                    session_id: session_id.clone(),
-                    reason: format!(
-                        "{} is already open on the computer. Close it there to open it on your phone.",
-                        plan.name
-                    ),
-                };
-            }
-            // Shared-desktop hosts borrow/open ICED apps in the real desktop;
-            // other installed apps always get a private app compositor.
-            let iced = plan.iced;
-            let shared_target = if iced {
-                crate::shared_desktop::DesktopTarget::from_environment().await
-            } else {
-                Ok(None)
-            };
-            match shared_target {
-                Ok(Some(target)) => {
+            match crate::shared_desktop::DesktopTarget::open_window(&plan).await {
+                Ok(Some(_)) if !window_lending => {
+                    return HostMessage::SessionError {
+                        v: *v,
+                        session_id: session_id.clone(),
+                        reason: UPDATE_PHONE.into(),
+                    };
+                }
+                Ok(Some((target, window_id))) => {
                     let response = launch_desktop_app(
                         state,
                         device_id,
                         session_id,
-                        app_id,
+                        window_id,
                         target,
                         phone_link_session::Viewport {
                             width: *width,
@@ -3129,7 +3140,20 @@ async fn handle_client_message(
                 }
                 Ok(None) => {}
             }
-            let command = if iced {
+            if already_open
+                && !plan.iced
+                && crate::launcher::blocks_launch(plan.dbus_name.as_deref().unwrap_or_default()).await
+            {
+                return HostMessage::SessionError {
+                    v: *v,
+                    session_id: session_id.clone(),
+                    reason: format!(
+                        "{} is open, but its window can’t be shared right now.",
+                        plan.name
+                    ),
+                };
+            }
+            let command = if plan.iced {
                 plan.command
             } else {
                 desktop_app_command(plan.command, plan.working_dir)
@@ -3214,6 +3238,7 @@ async fn handle_client_message(
                     state.sessions.set_device_id(session_id, device_id);
                     watch_private_app(state, session_id);
                     HostMessage::SessionCreated {
+                        borrowed: state.sessions.is_desktop(session_id),
                         v: protocol::PROTOCOL_VERSION,
                         session_id: session_id.clone(),
                         width: w,
@@ -3412,6 +3437,7 @@ async fn handle_client_message(
                     watch_desktop_control(state, session_id).await;
                     watch_private_app(state, session_id);
                     HostMessage::SessionResumed {
+                        borrowed: state.sessions.is_desktop(session_id),
                         v: protocol::PROTOCOL_VERSION,
                         session_id: session_id.clone(),
                         width: w,
@@ -4731,6 +4757,7 @@ mod tests {
 
         let msg = ClientMessage::StreamStart {
             v: protocol::PROTOCOL_VERSION,
+            window_lending: false,
             session_id: "stream-session".into(),
         };
         let response = handle_client_message(&state, "other-device", &msg).await;
@@ -4764,6 +4791,7 @@ mod tests {
         // logic is exercised regardless of the resume outcome.
         let msg = ClientMessage::SessionResume {
             v: protocol::PROTOCOL_VERSION,
+            window_lending: false,
             session_id: "resume-session".into(),
         };
         let _response = handle_client_message(&state, "device-b", &msg).await;
@@ -4929,6 +4957,7 @@ sock.close()
 
         let request = ClientMessage::StreamStart {
             v: protocol::PROTOCOL_VERSION,
+            window_lending: false,
             session_id: session_id.into(),
         };
         let launch_state = state.clone();

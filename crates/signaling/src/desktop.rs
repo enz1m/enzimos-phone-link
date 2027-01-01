@@ -264,7 +264,7 @@ pub fn computer_info() -> ComputerInfo {
             .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
             .unwrap_or(0.0) as u64,
         apps: catalog(),
-        shared_desktop: crate::shared_desktop::lending_supported(),
+        shared_desktop: crate::shared_desktop::mirror_supported(),
         app_revision: Some(crate::launcher::catalog().revision),
         second_display: crate::second_display::VirtualDisplay::supported(),
         uplink: crate::uplink::supported(),

@@ -161,17 +161,22 @@ Clients cache by `icon` revision.
 ```
 
 IDs follow `[a-z0-9_-]`, 1–64 bytes. Dimensions/scale/refresh have the same limits
-as `session_request`. The host resolves the allowlisted app ID to an installed
-ICED binary. No client executable path or shell expression is accepted here.
-Returns `session_created` or `session_error`; never starts video implicitly.
-Any catalog ID may be launched. The host builds the command from the entry's
-`Exec` line (field codes expanded for a launch without files) and adds
-Wayland hints for Electron, Firefox, SDL and Java. A single-instance app
-whose D-Bus name (its reverse-DNS desktop ID) is already owned on the desktop
-is refused with a `session_error` asking the user to close it on the computer:
-a second instance would only open a window there, or would share and could
-overwrite the running instance's per-user state (for example unsaved drafts).
-`session_list_result` sessions carry `app_id` when the host launched them.
+as `session_request`. The host resolves the catalog ID locally. Phones cannot
+supply an executable path or shell expression. On an installed desktop the host
+looks for an eligible Wayland window by desktop or Flatpak ID, then by a
+unique StartupWMClass. If found, it borrows that window until the phone leaves. X11 windows
+stay on the computer. If no window matches, the host uses the private launcher
+unless doing so could duplicate a running single-instance app.
+
+A host that supports lending advertises `window_lending: true` in the
+`hello_ack` capabilities. Only then may a phone that handles borrowed sessions
+send `window_lending: true` in `app_launch`, `session_resume` and `stream_start`.
+Older phones can still launch private apps. A configured desktop missing its
+endpoint or placeholder asks for a fresh sign-in.
+
+The optional `borrowed` flag on `session_created`, `session_resumed` and each
+`session_list_result` item distinguishes a loan from a private app. Older hosts
+omit it. Starting video still requires `stream_start`.
 Demo-mode hosts reject `app_launch` rather than pretending an app was launched.
 Unknown or uninstalled apps return a user-visible error. The separate
 `session_request` command path is restricted to development hosts that explicitly enable it.

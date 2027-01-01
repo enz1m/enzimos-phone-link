@@ -58,6 +58,8 @@ pub enum ClientMessage {
     /// Resume an interrupted session.
     SessionResume {
         v: u32,
+        #[serde(default)]
+        window_lending: bool,
         session_id: String,
     },
     /// Stop a session.
@@ -71,6 +73,8 @@ pub enum ClientMessage {
     /// Start streaming for a session (triggers WebRTC setup).
     StreamStart {
         v: u32,
+        #[serde(default)]
+        window_lending: bool,
         session_id: String,
     },
     /// Stop only the stream for reconnect (keeps compositor and app running).
@@ -106,6 +110,8 @@ pub enum ClientMessage {
     },
     AppLaunch {
         v: u32,
+        #[serde(default)]
+        window_lending: bool,
         session_id: String,
         app_id: String,
         width: u32,
@@ -322,6 +328,8 @@ pub enum SessionEventKind {
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     #[serde(default)]
+    pub window_lending: bool,
+    #[serde(default)]
     pub notification_replay: bool,
     #[serde(default)]
     pub notification_receipts: bool,
@@ -490,6 +498,8 @@ pub enum HostMessage {
     UplinkStopped { v: u32, uplink_id: String },
     /// Session created successfully.
     SessionCreated {
+        #[serde(default)]
+        borrowed: bool,
         v: u32,
         session_id: String,
         width: u32,
@@ -528,6 +538,8 @@ pub enum HostMessage {
     },
     /// Session resumed.
     SessionResumed {
+        #[serde(default)]
+        borrowed: bool,
         v: u32,
         session_id: String,
         width: u32,
@@ -646,6 +658,8 @@ pub enum SdpType {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SessionInfo {
+    #[serde(default)]
+    pub borrowed: bool,
     pub session_id: String,
     pub width: u32,
     pub height: u32,
@@ -821,7 +835,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
                 return Err("refresh_hz must be between 15 and 240".into());
             }
         }
-        ClientMessage::SessionResume { v, session_id } => {
+        ClientMessage::SessionResume { v, session_id, .. } => {
             validate_version(*v)?;
             validate_session_id(session_id)?;
         }
@@ -832,7 +846,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
         ClientMessage::SessionList { v } => {
             validate_version(*v)?;
         }
-        ClientMessage::StreamStart { v, session_id } => {
+        ClientMessage::StreamStart { v, session_id, .. } => {
             validate_version(*v)?;
             validate_session_id(session_id)?;
         }
@@ -850,6 +864,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
         }
         ClientMessage::AppLaunch {
             v,
+            window_lending: _,
             session_id,
             app_id,
             width,
@@ -1156,6 +1171,7 @@ fn validate_host_message(message: &HostMessage) -> Result<(), String> {
             }
         }
         HostMessage::SessionCreated {
+            borrowed: _,
             v,
             session_id,
             width,
@@ -1233,6 +1249,7 @@ fn validate_host_message(message: &HostMessage) -> Result<(), String> {
             }
         }
         HostMessage::SessionResumed {
+            borrowed: _,
             v,
             session_id,
             width,

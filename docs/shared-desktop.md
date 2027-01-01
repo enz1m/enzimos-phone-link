@@ -20,9 +20,9 @@ Run the enzimOS Shell session with its matching compositor, portal backend,
 placeholder and snapshot helpers. Enable Phone Link from Settings. The
 installed service uses the desktop's runtime metadata to select the session
 and verifies the compositor identity and control socket before each loan.
-Opening an app sends an `eval` request on the compositor socket from
-`phone-link-signaling`, so the Shell session must list that executable in
-`ENZUI_CONTROL_EXES`.
+Only the installed signalling service in its user unit can request a loan.
+The compositor admits the snapshot helper during preparation and limits the
+service’s private capture portal to the active loan output.
 
 Named-output capture requires a compatible portal backend. An unavailable
 output or portal fails the request, including when automatic capture source
@@ -30,10 +30,12 @@ selection is enabled. Pairing and per-device access still apply.
 
 ## Source and lifecycle contracts
 
-`computer_info.shared_desktop` exposes the configured source capability. On that
-host, `app_launch` finds an existing matching desktop app first. If absent, the
-allowlisted desktop launcher opens it in the selected desktop. It does not start
-a replacement nested compositor. The app session owns the loan, not the process.
+`app_launch` borrows a matching open window. Unopened apps still use the
+private compositor. A session owns its loan for as long as it needs the window.
+The `borrowed` field tells the phone which controls to show.
+
+`computer_info.shared_desktop` advertises direct whole-desktop attachment.
+Installed enzimOS keeps its existing portal and monitor picker for that action.
 
 `desktop_attach` takes a session ID and optional output name, **not phone
 geometry**. The server selects the named or focused eligible output and reports

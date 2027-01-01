@@ -209,9 +209,12 @@ impl DesktopAppSession {
             return Ok(());
         };
         let result = async {
+            if lease.control.status().await?["lease_id"] != lease.id {
+                return Ok(());
+            }
             lease.control.request(json!({"op":"restore"})).await?;
             wait_for(&mut lease.control, |value| {
-                matches!(value["phase"].as_str(), Some("restored" | "closed"))
+                value["lease_id"] != lease.id || matches!(value["phase"].as_str(), Some("restored" | "closed"))
             })
             .await?;
             Ok(())
@@ -255,7 +258,7 @@ impl DesktopAppSession {
                 .control
                 .status()
                 .await
-                .is_ok_and(|value| value["phase"] == "active"),
+                .is_ok_and(|value| value["lease_id"] == lease.id && value["phase"] == "active"),
             None => false,
         }
     }
@@ -363,7 +366,10 @@ async fn wait_for(
             return Err("Desktop handoff was cancelled".into());
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err("Desktop handoff did not settle".into());
+            if status["phase"] == "active" && status["input_ready"] == false {
+                return Err("This app can’t take input from your phone. You can keep using it on your computer.".into());
+            }
+            return Err("The app couldn’t fit your phone’s screen. Try again.".into());
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
     }

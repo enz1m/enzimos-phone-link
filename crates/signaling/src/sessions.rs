@@ -206,7 +206,7 @@ impl SessionManager {
         id: String,
         device_id: &str,
         target: DesktopTarget,
-        app_id: String,
+        window_id: String,
         viewport: Viewport,
     ) -> Result<(u32, u32), String> {
         SessionManifest {
@@ -245,7 +245,6 @@ impl SessionManager {
             id: &id,
             committed: false,
         };
-        let window_id = target.find_or_launch_app(&app_id).await?;
         let mut desktop = DesktopAppSession::new(target, window_id, viewport);
         desktop.acquire().await?;
         self.desktop_sessions
@@ -830,6 +829,7 @@ impl SessionManager {
             match inspection {
                 Ok(info) => {
                     sessions.push(SessionInfo {
+                        borrowed: self.is_desktop(&id),
                         session_id: id,
                         width: info.state.manifest.viewport.width,
                         height: info.state.manifest.viewport.height,
@@ -845,6 +845,7 @@ impl SessionManager {
                 _ => {
                     // Session may have been cleaned up externally.
                     sessions.push(SessionInfo {
+                        borrowed: self.is_desktop(&id),
                         session_id: id,
                         width: 0,
                         height: 0,

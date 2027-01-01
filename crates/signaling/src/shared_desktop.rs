@@ -48,6 +48,8 @@ pub struct DesktopWindow {
     pub width: f64,
     pub height: f64,
     pub floating: bool,
+    #[serde(default)]
+    pub xwayland: bool,
 }
 
 pub(crate) fn placeholder_helper() -> PathBuf {
@@ -56,7 +58,17 @@ pub(crate) fn placeholder_helper() -> PathBuf {
 }
 
 pub fn lending_supported() -> bool {
-    std::env::var_os("ENZREMOTE_DESKTOP_RUNROOT").is_some() && placeholder_helper().is_file()
+    let Some(root) = std::env::var_os("ENZREMOTE_DESKTOP_RUNROOT") else { return false };
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+    let Ok(instance) = std::fs::read_to_string(Path::new(&root).join("instance")) else { return false };
+    let instance = instance.trim();
+    endpoint_name(instance) && placeholder_helper().is_file()
+        && Path::new(&runtime).join("hypr").join(instance).join(".enzremote.sock").exists()
+}
+
+// Installed desktops keep their existing monitor picker and portal approval.
+pub fn mirror_supported() -> bool {
+    !crate::portal_desktop::supported() && lending_supported()
 }
 
 fn app_window_root(windows: &[DesktopWindow], selected: &DesktopWindow) -> Result<String, String> {
@@ -132,60 +144,43 @@ impl DesktopTarget {
             .join(".enzremote.sock")
     }
 
-    pub(crate) async fn find_or_launch_app(&self, app_id: &str) -> Result<String, String> {
-        crate::desktop::app_command(app_id)?;
-        let mut connection = self.connect().await?;
-        if connection.status().await?["active"] == true {
-            return Err("Another app is already controlled by remote".into());
-        }
-        if let Some(id) = self.find_app(app_id).await? {
-            return Ok(id);
-        }
-        let root = self.installation()?;
-        let launcher = root.join("scripts/launch-desktop-app");
-        let command = format!(
-            "'{}' {}",
-            launcher.to_string_lossy().replace('\'', "'\\''"),
-            app_id
-        );
-        let expression = format!(
-            "return hl.dispatch(hl.dsp.exec_cmd({}))",
-            serde_json::to_string(&command).map_err(|error| error.to_string())?
-        );
-        let command = format!("eval {expression}");
-        match self
-            .ask_compositor(move |compositor| compositor.command(&command, RPC_TIMEOUT))
-            .await
-        {
-            Ok(reply) if reply == "ok" => {}
-            Err(CompositorError::TimedOut) => return Err("Desktop app launch timed out".into()),
-            Err(CompositorError::Unavailable(_)) => {
-                return Err("Desktop app launcher failed".into());
-            }
-            Ok(_) | Err(_) => return Err("Desktop rejected app launch".into()),
-        }
-        for _ in 0..80 {
-            if let Some(id) = self.find_app(app_id).await? {
-                return Ok(id);
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        Err("Application did not open a desktop window".into())
-    }
-
-    async fn find_app(&self, app_id: &str) -> Result<Option<String>, String> {
-        let windows = self.connect().await?.windows().await?;
+    pub(crate) async fn open_window(
+        plan: &crate::launcher::LaunchPlan,
+    ) -> Result<Option<(Self, String)>, String> {
+        let Some(target) = Self::from_environment().await? else { return Ok(None) };
+        let windows = target.connect().await?.windows().await?;
+        let mut fallback = None;
+        let mut ambiguous = false;
+        let mut exact_x11 = false;
         for window in windows.iter().rev() {
-            if let Ok(executable) = tokio::fs::read_link(format!("/proc/{}/exe", window.pid)).await
-            {
-                let name = executable
-                    .file_name()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or_default();
-                if name.strip_suffix(" (deleted)").unwrap_or(name) == app_id {
-                    return app_window_root(&windows, window).map(Some);
+            let exact = plan.window_classes.iter().any(|id| id.eq_ignore_ascii_case(&window.class));
+            if exact {
+                if !window.xwayland {
+                    return Ok(Some((target, app_window_root(&windows, window)?)));
                 }
+                exact_x11 = true;
+                continue;
             }
+            if plan.iced {
+                let Ok(exe) = tokio::fs::read_link(format!("/proc/{}/exe", window.pid)).await else { continue };
+                if exe.file_name().and_then(|name| name.to_str()) != plan.window_classes.first().map(String::as_str) {
+                    continue;
+                }
+            } else if !plan.startup_class.as_ref().is_some_and(|class| class.eq_ignore_ascii_case(&window.class)) {
+                continue;
+            }
+            let root = app_window_root(&windows, window)?;
+            ambiguous |= plan.shared_class || fallback.as_ref().is_some_and(|(id, _)| *id != root);
+            fallback = Some((root, window.xwayland));
+        }
+        if exact_x11 || matches!(fallback, Some((_, true))) && !ambiguous {
+            return Err("This app uses X11. Open it in Wayland mode to use it on your phone.".into());
+        }
+        if ambiguous {
+            return Err("Choose a window on your computer and share its screen instead.".into());
+        }
+        if let Some((id, _)) = fallback {
+            return Ok(Some((target, id)));
         }
         Ok(None)
     }
@@ -204,8 +199,11 @@ impl DesktopTarget {
 
     /// The desktop, when it can lend its windows to a phone.
     pub async fn from_environment() -> Result<Option<Self>, String> {
-        if !lending_supported() {
+        if std::env::var_os("ENZREMOTE_DESKTOP_RUNROOT").is_none() {
             return Ok(None);
+        }
+        if !lending_supported() {
+            return Err("Sign out and back in on your computer to use apps on your phone.".into());
         }
         Self::current().await
     }

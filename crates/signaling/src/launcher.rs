@@ -48,6 +48,8 @@ struct Launchable {
     icon_path: Option<PathBuf>,
     /// Well-known D-Bus name single-instance apps claim (reverse-DNS desktop ID).
     dbus_name: Option<String>,
+    window_classes: Vec<String>,
+    startup_class: Option<String>,
 }
 
 /// How to start a catalog app.
@@ -58,6 +60,9 @@ pub struct LaunchPlan {
     pub working_dir: Option<PathBuf>,
     pub dbus_name: Option<String>,
     pub iced: bool,
+    pub window_classes: Vec<String>,
+    pub startup_class: Option<String>,
+    pub shared_class: bool,
 }
 
 /// A built catalog with a revision hash clients compare.
@@ -121,6 +126,14 @@ pub fn launch_plan(id: &str) -> Result<LaunchPlan, String> {
         command: adapt_flatpak(app.command.clone(), documents_portal_mounted()),
         working_dir: app.working_dir.clone(),
         dbus_name: app.dbus_name.clone(),
+        window_classes: app.window_classes.clone(),
+        startup_class: app.startup_class.clone(),
+        shared_class: app.startup_class.as_ref().is_some_and(|class| {
+            catalog.launchables.iter().any(|(other_id, other)| {
+                other_id != id && other.window_classes.iter().chain(&other.startup_class)
+                    .any(|name| name.eq_ignore_ascii_case(class))
+            })
+        }),
         iced: app.entry.kind == "iced",
     })
 }
@@ -469,6 +482,8 @@ fn build_catalog(env: &Environment) -> Catalog {
                 working_dir: None,
                 icon_path,
                 dbus_name: None,
+                window_classes: vec![app.id.clone()],
+                startup_class: None,
             },
         );
     }
@@ -608,6 +623,8 @@ impl DesktopEntry {
             "Type",
             "Exec",
             "TryExec",
+            "StartupWMClass",
+            "X-Flatpak",
             "Path",
             "Terminal",
             "NoDisplay",
@@ -735,6 +752,17 @@ impl DesktopEntry {
             working_dir,
             icon_path,
             dbus_name: dbus_name_for(desktop_id),
+            startup_class: self.get("StartupWMClass").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+            window_classes: [
+                desktop_id.strip_suffix(".desktop"),
+                self.get("X-Flatpak"),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|class| !class.is_empty())
+            .map(str::to_owned)
+            .collect(),
         })
     }
 }
@@ -1097,6 +1125,18 @@ fn base64_encode(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_window_names_include_flatpak_and_startup_class() {
+        let entry = DesktopEntry::parse(
+            "[Desktop Entry]\nType=Application\nName=Notes\nExec=/bin/true\nStartupWMClass=Notes\nX-Flatpak=org.example.Notes",
+            &[],
+        ).unwrap();
+        let icons = IconIndex { themes: vec![], pixmaps: vec![] };
+        let app = entry.launchable("notes-beta.desktop", Path::new("notes-beta.desktop"), &Environment::detect(), &icons).unwrap();
+        assert_eq!(app.window_classes, ["notes-beta", "org.example.Notes"]);
+        assert_eq!(app.startup_class.as_deref(), Some("Notes"));
+    }
 
     #[test]
     fn exec_field_codes_expand_for_a_plain_launch() {
