@@ -201,6 +201,7 @@ pub enum ClientMessage {
     ClipboardSync { v: u32, enabled: bool },
     /// Put text on the computer's clipboard (`clipboard_ack`).
     Clipboard { v: u32, text: String },
+    ClipboardShare { v: u32, text: String, request_id: String },
     /// A notification posted (or updated) on the phone (`ack`).
     PhoneNotification {
         v: u32,
@@ -318,6 +319,8 @@ pub enum SessionEventKind {
 pub struct Capabilities {
     #[serde(default)]
     pub notification_replay: bool,
+    #[serde(default)]
+    pub clipboard_result: bool,
     /// Supported input types.
     #[serde(default)]
     pub input: Vec<String>,
@@ -456,6 +459,7 @@ pub enum HostMessage {
     /// The computer's clipboard changed (sent only after `clipboard_sync`).
     Clipboard { v: u32, text: String },
     ClipboardAck { v: u32 },
+    ClipboardResult { v: u32, request_id: String, accepted: bool },
     /// Generic acknowledgement.
     Ack { v: u32 },
     /// Invoke a phone notification action (optionally with reply text).
@@ -1069,7 +1073,10 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
                 return Err("battery must be 0-100".into());
             }
         }
-        ClientMessage::Clipboard { v, text } => {
+        ClientMessage::Clipboard { v, text } | ClientMessage::ClipboardShare { v, text, .. } => {
+            if let ClientMessage::ClipboardShare { request_id, .. } = message {
+                validate_transfer_id(request_id)?;
+            }
             validate_version(*v)?;
             if text.len() > MAX_CLIPBOARD_TEXT {
                 return Err("clipboard text too long".into());
@@ -1121,6 +1128,7 @@ fn validate_host_message(message: &HostMessage) -> Result<(), String> {
         | HostMessage::FileCancelled { v, .. }
         | HostMessage::FileError { v, .. }
         | HostMessage::Clipboard { v, .. }
+        | HostMessage::ClipboardResult { v, .. }
         | HostMessage::ClipboardAck { v }
         | HostMessage::Ack { v }
         | HostMessage::NotificationAction { v, .. }

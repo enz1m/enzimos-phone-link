@@ -150,6 +150,10 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
             Ok(()) => json!({"ok":true}),
             Err(error) => json!({"ok":false,"error":error}),
         },
+        ControlRequest::ClipboardApplied { revision, accepted } => {
+            state.clipboard_applied(revision, accepted).await;
+            json!({"ok":true})
+        }
         ControlRequest::ClipboardPoll { since } => state.poll_shell_clipboard(since).await,
         ControlRequest::Devices => {
             let devices: Vec<_> = state

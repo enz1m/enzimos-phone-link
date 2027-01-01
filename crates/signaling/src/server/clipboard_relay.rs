@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) struct Relay {
     revision: u64,
+    confirmation: Option<tokio::sync::oneshot::Sender<bool>>,
     latest: Option<(String, String, Instant)>,
 }
 
@@ -17,6 +18,7 @@ impl Default for Relay {
                 .unwrap_or_default()
                 .as_nanos() as u64,
             latest: None,
+            confirmation: None,
         }
     }
 }
@@ -26,18 +28,54 @@ impl ServerState {
         self.shell_clipboard || self.clipboard.get().is_some()
     }
 
-    pub(super) async fn relay_phone_clipboard(&self, device_id: &str, text: &str) {
+    pub(super) async fn relay_phone_clipboard(
+        &self,
+        device_id: &str,
+        text: &str,
+        request: Option<&str>,
+    ) -> bool {
+        let connections = self.connections.lock().await;
+        let Some(info) = connections.get(device_id) else {
+            return false;
+        };
         if !*self.session_access.borrow()
             || text.is_empty()
             || text.len() > protocol::MAX_CLIPBOARD_TEXT
             || !allowed(device_id, Feature::Clipboard)
-            || !self.connections.lock().await.contains_key(device_id)
         {
-            return;
+            return false;
         }
         let mut relay = self.clipboard_relay.lock().await;
         relay.revision = relay.revision.wrapping_add(1);
+        relay.confirmation = request.map(|id| {
+            let request_id = id.to_owned();
+            let outbox = info.outbox.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            tokio::spawn(async move {
+                let accepted = matches!(
+                    tokio::time::timeout(Duration::from_secs(5), rx).await,
+                    Ok(Ok(true))
+                );
+                let _ = outbox.send(HostMessage::ClipboardResult {
+                    v: protocol::PROTOCOL_VERSION,
+                    request_id,
+                    accepted,
+                });
+            });
+            tx
+        });
         relay.latest = Some((device_id.to_owned(), text.to_owned(), Instant::now()));
+        true
+    }
+
+    pub(crate) async fn clipboard_applied(&self, revision: u64, accepted: bool) {
+        let mut relay = self.clipboard_relay.lock().await;
+        if relay.revision == revision
+            && relay.latest.is_none()
+            && let Some(tx) = relay.confirmation.take()
+        {
+            let _ = tx.send(accepted);
+        }
     }
 
     pub(crate) async fn publish_shell_clipboard(&self, text: String) -> Result<(), &'static str> {
@@ -69,7 +107,7 @@ impl ServerState {
             });
         let incoming = relay.latest.take().filter(|(id, _, copied)| {
             unlocked
-                && since.is_some_and(|since| since != relay.revision)
+                && since != Some(relay.revision)
                 && copied.elapsed() < Duration::from_secs(5)
                 && connections.contains_key(id)
                 && allowed(id, Feature::Clipboard)
@@ -126,17 +164,23 @@ mod tests {
         let _ = handle_client_message(
             &state,
             "clipboard-fixture",
-            &ClientMessage::Clipboard {
+            &ClientMessage::ClipboardShare {
                 v: 1,
-                text: "old fixture".into(),
+                request_id: "first".into(),
+                text: "fresh fixture".into(),
             },
         )
         .await;
         let first = state.poll_shell_clipboard(None).await;
-        assert!(
-            first["text"].is_null(),
-            "a newly started shell must not restore old phone text"
-        );
+        assert_eq!(first["text"], "fresh fixture");
+        assert!(received.try_recv().is_err());
+        state
+            .clipboard_applied(first["revision"].as_u64().unwrap(), true)
+            .await;
+        assert!(matches!(
+            received.recv().await,
+            Some(HostMessage::ClipboardResult { accepted: true, .. })
+        ));
         assert_eq!(first["enabled"], true);
         let _ = handle_client_message(
             &state,
@@ -178,7 +222,7 @@ mod tests {
         assert!(received.try_recv().is_err());
         state.session_access.send_replace(true);
         state
-            .relay_phone_clipboard("clipboard-fixture", "disconnected fixture")
+            .relay_phone_clipboard("clipboard-fixture", "disconnected fixture", None)
             .await;
         state.connections.lock().await.clear();
         let after_disconnect = state

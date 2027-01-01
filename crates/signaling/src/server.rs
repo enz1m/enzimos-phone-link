@@ -1766,6 +1766,7 @@ where
                                     v: protocol::PROTOCOL_VERSION,
                                     capabilities: protocol::Capabilities {
                                         notification_replay: true,
+                                        clipboard_result: true,
                                         input: protocol::KNOWN_INPUT_TYPES
                                             .iter()
                                             .map(|s| (*s).into())
@@ -2590,7 +2591,7 @@ fn required_feature(message: &ClientMessage) -> Option<crate::host_settings::Fea
     use crate::host_settings::Feature;
     match message {
         ClientMessage::FileOffer { .. } | ClientMessage::FileChunk { .. } | ClientMessage::FileComplete { .. } => Some(Feature::Files),
-        ClientMessage::Clipboard { .. } => Some(Feature::Clipboard),
+        ClientMessage::Clipboard { .. } | ClientMessage::ClipboardShare { .. } => Some(Feature::Clipboard),
         ClientMessage::PhoneNotification { .. } => Some(Feature::Notifications),
         ClientMessage::RemoteInput { .. } | ClientMessage::RemoteInputStart { .. } | ClientMessage::SecondDisplayStart { .. } | ClientMessage::DisplayInput { .. } | ClientMessage::DesktopAttach { .. } => {
             Some(Feature::RemoteControl)
@@ -2695,6 +2696,9 @@ async fn handle_client_message(
         && !crate::host_settings::allowed(device_id, feature)
     {
         return match message {
+            ClientMessage::ClipboardShare { request_id, .. } => HostMessage::ClipboardResult {
+                v: protocol::PROTOCOL_VERSION, request_id: request_id.clone(), accepted: false,
+            },
             // Quietly ignored: the phone keeps working without them.
             ClientMessage::Clipboard { .. } | ClientMessage::PhoneNotification { .. } => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
             ClientMessage::FileOffer { transfer_id, .. } | ClientMessage::FileChunk { transfer_id, .. } | ClientMessage::FileComplete { transfer_id, .. } => {
@@ -2778,13 +2782,27 @@ async fn handle_client_message(
             }
             HostMessage::ClipboardAck { v: protocol::PROTOCOL_VERSION }
         }
-        ClientMessage::Clipboard { text, .. } => {
-            if state.shell_clipboard {
-                state.relay_phone_clipboard(device_id, text).await;
-            } else if let Some(clipboard) = state.clipboard.get() {
-                clipboard.set(text.clone());
+        ClientMessage::Clipboard { text, .. } | ClientMessage::ClipboardShare { text, .. } => {
+            let accepted = if state.shell_clipboard {
+                let request = match message {
+                    ClientMessage::ClipboardShare { request_id, .. } => Some(request_id.as_str()),
+                    _ => None,
+                };
+                if state.relay_phone_clipboard(device_id, text, request).await {
+                    return HostMessage::ClipboardAck { v: protocol::PROTOCOL_VERSION };
+                }
+                false
+            } else {
+                match state.clipboard.get() {
+                    Some(clipboard) => clipboard.set(text.clone()).await,
+                    None => false,
+                }
+            };
+            if let ClientMessage::ClipboardShare { request_id, .. } = message {
+                HostMessage::ClipboardResult { v: protocol::PROTOCOL_VERSION, request_id: request_id.clone(), accepted }
+            } else {
+                HostMessage::ClipboardAck { v: protocol::PROTOCOL_VERSION }
             }
-            HostMessage::ClipboardAck { v: protocol::PROTOCOL_VERSION }
         }
         ClientMessage::PhoneNotification { key, app_name, title, text, icon, actions, quiet, .. } => {
             if let Some(notifications) = state.notifications.get() {

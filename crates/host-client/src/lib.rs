@@ -43,8 +43,10 @@ pub enum ControlRequest {
     },
     /// Publish freshly collected, non-sensitive text from the shell clipboard.
     ClipboardPublish { text: String },
-    /// Fetch fresh phone text; the first call acknowledges older content.
+    /// Fetch fresh phone text.
     ClipboardPoll { since: Option<u64> },
+    /// Confirm the compositor finished restoring this copy.
+    ClipboardApplied { revision: u64, accepted: bool },
     /// Host settings with their schema (titles, kinds, choices, restart needs).
     SettingsGet,
     /// Change settings: `{"values":{"clipboard":false,…}}`.

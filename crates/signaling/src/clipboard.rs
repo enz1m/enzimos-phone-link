@@ -23,13 +23,17 @@ use crate::protocol::MAX_CLIPBOARD_TEXT;
 
 /// Handle to the bridge thread; dropping it stops the bridge.
 pub struct Clipboard {
-    set: mpsc::Sender<String>,
+    set: mpsc::Sender<CopyRequest>,
 }
+
+type CopyRequest = (String, tokio::sync::oneshot::Sender<bool>);
 
 impl Clipboard {
     /// Put text on the desktop clipboard (it does not echo back as a change).
-    pub fn set(&self, text: String) {
-        let _ = self.set.send(text);
+    pub async fn set(&self, text: String) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.set.send((text, tx)).is_ok()
+            && matches!(tokio::time::timeout(Duration::from_secs(1), rx).await, Ok(Ok(true)))
     }
 }
 
@@ -48,7 +52,7 @@ struct Atoms {
 /// on the computer. Fails when no X display is reachable.
 pub fn start(on_change: impl Fn(String) + Send + 'static) -> Result<Clipboard, String> {
     let (conn, screen) = x11rb::connect(None).map_err(|e| format!("no X display for the clipboard: {e}"))?;
-    let (set_tx, set_rx) = mpsc::channel::<String>();
+    let (set_tx, set_rx) = mpsc::channel::<CopyRequest>();
     let root = conn.setup().roots[screen].root;
     std::thread::Builder::new()
         .name("clipboard".into())
@@ -64,7 +68,7 @@ pub fn start(on_change: impl Fn(String) + Send + 'static) -> Result<Clipboard, S
 fn run(
     conn: &impl Connection,
     root: Window,
-    set_rx: &mpsc::Receiver<String>,
+    set_rx: &mpsc::Receiver<CopyRequest>,
     on_change: &impl Fn(String),
 ) -> Result<(), Box<dyn std::error::Error>> {
     let intern = |name: &[u8]| -> Result<Atom, Box<dyn std::error::Error>> {
@@ -160,10 +164,12 @@ fn run(
             }
         }
         match set_rx.try_recv() {
-            Ok(text) => {
+            Ok((text, result)) => {
+                if result.is_closed() { continue; }
                 conn.set_selection_owner(window, atoms.clipboard, x11rb::CURRENT_TIME)?;
-                conn.flush()?;
-                owned = Some(text);
+                let accepted = conn.get_selection_owner(atoms.clipboard)?.reply()?.owner == window;
+                owned = accepted.then_some(text);
+                let _ = result.send(accepted);
             }
             Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
             Err(mpsc::TryRecvError::Empty) => {}
