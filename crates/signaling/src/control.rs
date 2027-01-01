@@ -185,7 +185,7 @@ async fn handle(state: &Arc<ServerState>, request: ControlRequest) -> serde_json
                 .offer_files(device_id, paths.into_iter().map(Into::into).collect())
                 .await
             {
-                Ok((device, files)) => json!({"ok": true, "device": device, "files": files}),
+                Ok((device, files, ids)) => json!({"ok": true, "device": device, "files": files, "transfer_ids": ids}),
                 Err(error) => json!({"ok": false, "error": error}),
             }
         }

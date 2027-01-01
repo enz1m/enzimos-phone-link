@@ -303,23 +303,34 @@ fn free_space(dir: &Path) -> Option<u64> {
     Some(stat.blocks_available() as u64 * stat.fragment_size() as u64)
 }
 
-fn received_description(path: &Path, device_name: &str) -> String {
-    fn label(value: &str, limit: usize) -> String {
-        // Neutralize markup for servers that interpret the description as HTML.
-        crate::phone_notify::display_text(value, limit, false)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .map(|c| match c {
-                '<' => '‹',
-                '>' => '›',
-                '&' => '＆',
-                c => c,
-            })
-            .collect()
-    }
+fn label(value: &str, limit: usize) -> String {
+    // Neutralize markup for servers that interpret the description as HTML.
+    crate::phone_notify::display_text(value, limit, false)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|c| match c {
+            '<' => '‹',
+            '>' => '›',
+            '&' => '＆',
+            c => c,
+        })
+        .collect()
+}
 
+pub fn notify_send_failed(name: &str, phone: &str) {
+    let title = format!("Couldn't send {} to {}", label(name, 112), label(phone, 64));
+    tokio::spawn(async move {
+        let _ = desktop_notify::show(Notice {
+            icon: "dialog-error",
+            title: &title,
+            ..Notice::default()
+        }).await;
+    });
+}
+
+fn received_description(path: &Path, device_name: &str) -> String {
     let name = path
         .file_name()
         .map_or_else(String::new, |name| label(&name.to_string_lossy(), 112));

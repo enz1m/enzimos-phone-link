@@ -800,7 +800,7 @@ impl ServerState {
         self: &Arc<Self>,
         device_id: Option<String>,
         paths: Vec<std::path::PathBuf>,
-    ) -> Result<(String, Vec<String>), String> {
+    ) -> Result<(String, Vec<String>, Vec<String>), String> {
         let connected: Vec<String> = self.connections.lock().await.keys().cloned().collect();
         let device_id = match device_id {
             Some(id) if connected.contains(&id) => id,
@@ -811,29 +811,45 @@ impl ServerState {
                 _ => return Err(format!("several phones are connected; choose one with --device ({})", connected.join(", "))),
             },
         };
-        let mut offered = Vec::new();
-        for path in paths {
-            let transfer_id = random_id();
-            let state = Arc::clone(self);
-            let (id, device) = (transfer_id.clone(), device_id.clone());
-            let outgoing = tokio::task::spawn_blocking(move || state.transfers.register_outgoing(&device, &id, &path))
-                .await
-                .map_err(|e| e.to_string())??;
-            let offer = HostMessage::FileOffer {
-                v: protocol::PROTOCOL_VERSION,
-                transfer_id: transfer_id.clone(),
-                name: outgoing.name.clone(),
-                size: outgoing.size,
-                mime: None,
-                sha256: outgoing.sha256,
-            };
-            if !self.send_to_device(&device_id, offer).await {
-                self.transfers.finish_outgoing(&device_id, &transfer_id);
-                return Err("the phone disconnected".into());
+        let names = paths.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+        let ids: Vec<_> = paths.iter().map(|_| random_id()).collect();
+        let reply = (self.device_name(&device_id).await, names, ids.clone());
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            for (path, id) in paths.into_iter().zip(ids) {
+                state.transfer_event(&device_id, &id, "preparing", 0);
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let worker = Arc::clone(&state);
+                let (device, key) = (device_id.clone(), id.clone());
+                let result = tokio::task::spawn_blocking(move || worker.transfers.register_outgoing(&device, &key, &path)).await;
+                let Ok(Ok(outgoing)) = result else {
+                    crate::share::notify_send_failed(&name, &state.device_name(&device_id).await);
+                    state.transfer_event(&device_id, &id, "failed", 0);
+                    continue;
+                };
+                let offer = HostMessage::FileOffer {
+                    v: protocol::PROTOCOL_VERSION,
+                    transfer_id: id.clone(),
+                    name: outgoing.name,
+                    size: outgoing.size,
+                    mime: None,
+                    sha256: outgoing.sha256,
+                };
+                if !state.send_to_device(&device_id, offer).await {
+                    state.transfers.finish_outgoing(&device_id, &id);
+                    crate::share::notify_send_failed(&name, &state.device_name(&device_id).await);
+                    state.transfer_event(&device_id, &id, "failed", 0);
+                } else {
+                    state.transfer_event(&device_id, &id, "offered", outgoing.size);
+                }
             }
-            offered.push(outgoing.name);
-        }
-        Ok((self.device_name(&device_id).await, offered))
+        });
+        Ok(reply)
+    }
+
+    fn transfer_event(&self, device: &str, id: &str, phase: &str, bytes: u64) {
+        self.emit_event(serde_json::json!({"event": "file_transfer", "device_id": device,
+            "transfer_id": id, "phase": phase, "bytes": bytes}));
     }
 
     /// Share the desktop clipboard with phones that opted in.
@@ -2731,6 +2747,7 @@ async fn handle_client_message(
             }
         }
         ClientMessage::FilePull { transfer_id, offset, .. } => {
+            state.transfer_event(device_id, transfer_id, "sending", *offset);
             match state.transfers.pull(device_id, transfer_id, *offset) {
                 Ok((data, eof)) => HostMessage::FileData {
                     v: protocol::PROTOCOL_VERSION,
@@ -2744,12 +2761,14 @@ async fn handle_client_message(
         }
         ClientMessage::FileReceived { transfer_id, .. } => {
             if let Some(sent) = state.transfers.finish_outgoing(device_id, transfer_id) {
+                state.transfer_event(device_id, transfer_id, "saved", sent.size);
                 eprintln!("share: {device_id} saved {}", sent.name);
             }
             HostMessage::FileFinished { v: protocol::PROTOCOL_VERSION, transfer_id: transfer_id.clone() }
         }
         ClientMessage::FileCancel { transfer_id, .. } => {
             state.transfers.cancel(device_id, transfer_id);
+            state.transfer_event(device_id, transfer_id, "cancelled", 0);
             HostMessage::FileCancelled { v: protocol::PROTOCOL_VERSION, transfer_id: transfer_id.clone(), reason: None }
         }
         ClientMessage::ClipboardSync { enabled, .. } => {
