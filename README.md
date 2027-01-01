@@ -48,6 +48,10 @@ The Android companion and desktop Settings UI live in their own repositories.
 - [Desktop and app streaming](docs/shared-desktop.md)
 - [Testing](docs/testing.md)
 
+## Community
+
+Questions, ideas or something to show? Join the [enzimOS forum](https://forum.enzim.dev).
+
 ## License
 
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
