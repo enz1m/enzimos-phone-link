@@ -460,7 +460,7 @@ impl H264Encoder {
                 format!(
                     "vah264enc name=encoder rate-control=cbr \
                      bitrate={bitrate_kbps} cpb-size={cpb_size_kb} \
-                     key-int-max=120 ref-frames=1 \
+                     key-int-max=1024 ref-frames=1 \
                      target-usage=4 min-qp=18 max-qp=51 aud=true \
                      ! video/x-h264,profile=constrained-baseline"
                 )
@@ -695,8 +695,7 @@ impl WebRtcPipeline {
                 }
                 // Capture only delivers changes. Repeat the last picture so that a phone that
                 // connects later, or lost a packet, still gets it.
-                // Some H.264 decoders wait for the following frame, so repeat those at the
-                // stream rate when the GPU encodes them.
+                // Some hardware H.264 decoders wait for the following frame.
                 let fps = std::env::var("ENZREMOTE_VIDEO_FPS")
                     .ok()
                     .and_then(|s| s.parse::<u32>().ok())
@@ -704,10 +703,18 @@ impl WebRtcPipeline {
                     .clamp(15, 240);
                 let hevc = std::env::var("ENZREMOTE_VIDEO_CODEC")
                     .is_ok_and(|c| c.eq_ignore_ascii_case("hevc") || c.eq_ignore_ascii_case("h265"));
+                // At 60 Hz a 16 ms repeat can arrive just before the next real picture.
+                let repeat_ms = if hevc || !use_dmabuf {
+                    100
+                } else if fps == 60 {
+                    20
+                } else {
+                    1000 / fps
+                };
                 let keepalive = std::env::var("ENZREMOTE_KEEPALIVE_MS")
                     .ok()
                     .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(if hevc || !use_dmabuf { 100 } else { 1000 / fps })
+                    .unwrap_or(repeat_ms)
                     .clamp(4, 1000);
                 src.push_str(&format!(" keepalive-time={keepalive}"));
                 if use_dmabuf {
@@ -897,10 +904,19 @@ impl WebRtcPipeline {
         // ENZREMOTE_OUTPUT_SIZE: scale a large source (a 4K monitor shown on
         // a phone) on the GPU before encoding.
         let scaled = output_size().map_or(String::new(), |(w, h)| format!(",width={w},height={h}"));
+        // VA can release several frames together at a keyframe. Give each picture its own
+        // timestamp and send late pictures immediately.
+        let pace = use_dmabuf && encoder == H264Encoder::VaApi && framerate_for_encoder == 60;
+        let rate = if pace { "skip-to-first=true" } else { "drop-only=true" };
+        let delivery = if pace {
+            "queue max-size-buffers=4 ! clocksync ts-offset=0 !"
+        } else {
+            ""
+        };
         let color_convert = if use_dmabuf {
             format!(
                 "vapostproc name=color_convert ! video/x-raw(memory:VAMemory),format=NV12{scaled} ! \
-                videorate drop-only=true ! video/x-raw(memory:VAMemory),framerate={framerate_for_encoder}/1"
+                videorate {rate} ! video/x-raw(memory:VAMemory),framerate={framerate_for_encoder}/1"
             )
         } else if scaled.is_empty() {
             "videoconvert".to_string()
@@ -916,7 +932,7 @@ impl WebRtcPipeline {
         let pipeline_description = format!(
             "webrtcbin name=webrtc bundle-policy=max-bundle \
              {video_source} ! queue leaky=downstream max-size-time=0 max-size-bytes=0 max-size-buffers=1 ! \
-             {color_convert} ! {video_encoder} ! \
+             {color_convert} ! {video_encoder} ! {delivery} \
              {parse_pay} ! \
              application/x-rtp,media=video,encoding-name={encoding_name},payload=96,clock-rate=90000 ! \
              queue max-size-time=100000000 max-size-buffers=2 ! webrtc. {audio_branch}"
