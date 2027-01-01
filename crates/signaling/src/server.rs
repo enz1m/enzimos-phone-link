@@ -633,6 +633,21 @@ struct ConnectionInfo {
 }
 
 impl ServerState {
+    async fn stop_desktop_stream(&self, id: &str) -> Result<(), String> {
+        let Some(desktop) = self.sessions.desktop_session(id) else {
+            let _ = self.webrtc_bridge.stop_stream(id).await;
+            return Ok(());
+        };
+        let mut desktop = desktop.lock().await;
+        // A window leaves the capture output as restoration starts. The encoder can drain in parallel.
+        if matches!(*desktop, crate::desktop_lease::DesktopSession::App(_)) {
+            let (_, result) = tokio::join!(self.webrtc_bridge.stop_stream(id), desktop.release());
+            return result;
+        }
+        let _ = self.webrtc_bridge.stop_stream(id).await;
+        desktop.release().await
+    }
+
     /// Create a new server state from the given configuration.
     pub fn new(config: ServerConfig) -> Arc<Self> {
         let (shutdown_tx, _) = broadcast::channel(1);
@@ -1935,10 +1950,7 @@ where
         drop(owners);
         if !released.is_empty() {
             for sid in &released {
-                let _ = state.webrtc_bridge.stop_stream(sid).await;
-                if state.sessions.is_desktop(sid) {
-                    let _ = state.sessions.stop_stream_only(sid.clone()).await;
-                }
+                let _ = state.stop_desktop_stream(sid).await;
                 AuditEntry::new(AuditEvent::StreamStop)
                     .device_id(&device_id)
                     .session_id(sid)
@@ -4057,13 +4069,14 @@ async fn handle_client_message(
             state
                 .sessions
                 .set_negotiation_state(session_id, crate::sessions::NegotiationState::Idle);
-            let _ = state.webrtc_bridge.stop_stream(session_id).await;
-            let result = if matches!(message, ClientMessage::StreamPause { .. })
-                && state.sessions.is_desktop(session_id)
-            {
+            let result = if !state.sessions.is_desktop(session_id) {
+                let _ = state.webrtc_bridge.stop_stream(session_id).await;
+                state.sessions.stop_stream_only(session_id.clone()).await
+            } else if matches!(message, ClientMessage::StreamPause { .. }) {
+                let _ = state.webrtc_bridge.stop_stream(session_id).await;
                 Ok(())
             } else {
-                state.sessions.stop_stream_only(session_id.clone()).await
+                state.stop_desktop_stream(session_id).await
             };
             match result {
                 Ok(()) => HostMessage::StreamStopped {

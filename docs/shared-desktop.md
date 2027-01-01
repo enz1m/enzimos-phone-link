@@ -57,7 +57,7 @@ acknowledgement.
 Recoverable ICE/peer failures have a bounded 60-second loan grace period. A later
 resume/activity invalidates an older failure's release timer, including when a
 subsequent negotiation also fails. Real signaling-controller loss, fatal failure,
-local Resume here and placeholder loss restore the app. A per-loan watcher
+local Bring it back and placeholder loss restore the app. A per-loan watcher
 reports external return even when capture continues with black frames. Android
 stops retrying and displays a return-to-computer message. Timeout restoration is
 not claimed visually seamless when an application stops submitting buffers.

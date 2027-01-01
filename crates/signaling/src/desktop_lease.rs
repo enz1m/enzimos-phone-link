@@ -166,7 +166,8 @@ impl DesktopAppSession {
             .env("ENZUI_REMOTE_SOCKET", self.target.control_socket())
             .env("ENZUI_REMOTE_TOKEN", ui_token)
             .env("ENZUI_REMOTE_COMPOSITOR_PID", self.target.pid.to_string());
-        for name in ["CONFIG", "DATA", "CACHE", "STATE"] {
+        // The placeholder reads the desktop's appearance, language and app names.
+        for name in ["CACHE", "STATE"] {
             let path = settings.join(name.to_lowercase());
             tokio::fs::create_dir_all(&path)
                 .await
