@@ -1766,6 +1766,7 @@ where
                                     v: protocol::PROTOCOL_VERSION,
                                     capabilities: protocol::Capabilities {
                                         notification_replay: true,
+                                        notification_receipts: state.notifications.get().is_some(),
                                         clipboard_result: true,
                                         input: protocol::KNOWN_INPUT_TYPES
                                             .iter()
@@ -2700,6 +2701,8 @@ async fn handle_client_message(
                 v: protocol::PROTOCOL_VERSION, request_id: request_id.clone(), accepted: false,
             },
             // Quietly ignored: the phone keeps working without them.
+            ClientMessage::PhoneNotification { receipt: Some(receipt), .. } =>
+                HostMessage::NotificationReceipt { v: protocol::PROTOCOL_VERSION, receipt: *receipt, accepted: false },
             ClientMessage::Clipboard { .. } | ClientMessage::PhoneNotification { .. } => HostMessage::Ack { v: protocol::PROTOCOL_VERSION },
             ClientMessage::FileOffer { transfer_id, .. } | ClientMessage::FileChunk { transfer_id, .. } | ClientMessage::FileComplete { transfer_id, .. } => {
                 file_error(transfer_id, "receiving files is turned off on this computer".into())
@@ -2804,24 +2807,28 @@ async fn handle_client_message(
                 HostMessage::ClipboardAck { v: protocol::PROTOCOL_VERSION }
             }
         }
-        ClientMessage::PhoneNotification { key, app_name, title, text, icon, actions, quiet, .. } => {
+        ClientMessage::PhoneNotification { key, app_name, title, text, icon, actions, quiet, silent, receipt, .. } => {
             if let Some(notifications) = state.notifications.get() {
                 let device_name = state.device_name(device_id).await;
                 let shown = notifications
                     .show(device_id, crate::phone_notify::Incoming {
-                        quiet: *quiet,
+                        quiet: *quiet, silent: *silent,
                         device_name: &device_name, key, app_name, title, text, icon: icon.as_deref(), actions,
                     })
                     .await;
                 if let Err(error) = shown {
                     eprintln!("notifications: could not show: {error}");
+                } else if let Some(receipt) = receipt {
+                    return HostMessage::NotificationReceipt { v: protocol::PROTOCOL_VERSION, receipt: *receipt, accepted: true };
                 }
             }
             HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
         }
-        ClientMessage::PhoneNotificationRemoved { key, .. } => {
+        ClientMessage::PhoneNotificationRemoved { key, receipt, .. } => {
             if let Some(notifications) = state.notifications.get() {
-                notifications.remove(device_id, key).await;
+                if notifications.remove(device_id, key).await && let Some(receipt) = receipt {
+                    return HostMessage::NotificationReceipt { v: protocol::PROTOCOL_VERSION, receipt: *receipt, accepted: true };
+                }
             }
             HostMessage::Ack { v: protocol::PROTOCOL_VERSION }
         }

@@ -41,6 +41,7 @@ pub struct PhoneNotifications {
 /// A notification to show.
 pub struct Incoming<'a> {
     pub quiet: bool,
+    pub silent: bool,
     pub device_name: &'a str,
     pub key: &'a str,
     pub app_name: &'a str,
@@ -136,8 +137,10 @@ impl PhoneNotifications {
         // Match the Shell's 80-character attribution limit.
         let device = display_text(n.device_name, 31, false);
         let app = display_text(n.app_name, 46, false);
-        if n.quiet {
+        if n.quiet || n.silent {
             hints.insert("suppress-sound", Value::from(true));
+        }
+        if n.quiet {
             hints.insert("x-enzimos-no-banner", Value::from(true));
         }
         hints.insert("category", Value::from("im.received"));
@@ -181,12 +184,16 @@ impl PhoneNotifications {
     }
 
     /// The phone removed a notification.
-    pub async fn remove(&self, device_id: &str, key: &str) {
+    pub async fn remove(&self, device_id: &str, key: &str) -> bool {
         let id = self.ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&(device_id.into(), key.into()));
         if let Some(id) = id {
+            if self.proxy.call::<_, _, ()>("CloseNotification", &(id,)).await.is_err() {
+                self.ids.lock().unwrap_or_else(|e| e.into_inner()).insert((device_id.into(), key.into()), id);
+                return false;
+            }
             self.shown.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-            let _: Result<(), _> = self.proxy.call("CloseNotification", &(id,)).await;
         }
+        true
     }
 
     /// The phone disconnected: its notifications are stale.

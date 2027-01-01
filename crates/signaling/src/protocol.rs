@@ -220,9 +220,13 @@ pub enum ClientMessage {
         actions: Vec<NotificationAction>,
         #[serde(default)]
         quiet: bool,
+        #[serde(default)]
+        silent: bool,
+        #[serde(default)]
+        receipt: Option<u64>,
     },
     /// A phone notification went away (`ack`).
-    PhoneNotificationRemoved { v: u32, key: String },
+    PhoneNotificationRemoved { v: u32, key: String, #[serde(default)] receipt: Option<u64> },
     /// Battery level and charging state (`ack`).
     PhoneStatus { v: u32, battery: u8, charging: bool },
     /// The computer's media players and volume (`media_state`).
@@ -319,6 +323,8 @@ pub enum SessionEventKind {
 pub struct Capabilities {
     #[serde(default)]
     pub notification_replay: bool,
+    #[serde(default)]
+    pub notification_receipts: bool,
     #[serde(default)]
     pub clipboard_result: bool,
     /// Supported input types.
@@ -459,6 +465,7 @@ pub enum HostMessage {
     /// The computer's clipboard changed (sent only after `clipboard_sync`).
     Clipboard { v: u32, text: String },
     ClipboardAck { v: u32 },
+    NotificationReceipt { v: u32, receipt: u64, accepted: bool },
     ClipboardResult { v: u32, request_id: String, accepted: bool },
     /// Generic acknowledgement.
     Ack { v: u32 },
@@ -978,7 +985,7 @@ fn validate_client_message(message: &ClientMessage) -> Result<(), String> {
                 return Err("too many or too long notification actions".into());
             }
         }
-        ClientMessage::PhoneNotificationRemoved { v, key } => {
+        ClientMessage::PhoneNotificationRemoved { v, key, .. } => {
             validate_version(*v)?;
             if key.is_empty() || key.len() > 512 {
                 return Err("notification key must be 1-512 bytes".into());
@@ -1129,6 +1136,7 @@ fn validate_host_message(message: &HostMessage) -> Result<(), String> {
         | HostMessage::FileError { v, .. }
         | HostMessage::Clipboard { v, .. }
         | HostMessage::ClipboardResult { v, .. }
+        | HostMessage::NotificationReceipt { v, .. }
         | HostMessage::ClipboardAck { v }
         | HostMessage::Ack { v }
         | HostMessage::NotificationAction { v, .. }
